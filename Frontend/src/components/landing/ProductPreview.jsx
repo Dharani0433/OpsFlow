@@ -287,6 +287,9 @@ export default function ProductPreview() {
             </div>
           )}
         </div>
+        <p className="text-center text-xs text-on-surface-variant mt-4 font-medium">
+          Illustrative product preview. All metrics, team members, and telemetry represent sample preview data.
+        </p>
       </div>
     </section>
   );

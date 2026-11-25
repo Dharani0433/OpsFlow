@@ -22,12 +22,12 @@ export default function CtaSection() {
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-space-sm mb-space-md">
-          <a
+          <Link
+            to="/register"
             className="px-space-lg py-3 rounded-full bg-surface-container-lowest text-primary font-label-md text-label-md hover:bg-surface-container transition-colors shadow"
-            href="/#pricing"
           >
             Get Started Free
-          </a>
+          </Link>
           <Link
             to="/login"
             className="px-space-lg py-3 rounded-full bg-transparent text-inverse-on-surface font-label-md text-label-md hover:bg-surface-container-highest/10 transition-colors"

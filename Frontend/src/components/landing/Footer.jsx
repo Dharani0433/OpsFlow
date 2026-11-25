@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import Logo from '../common/Logo';
 
 export default function Footer() {
   return (
@@ -8,16 +9,7 @@ export default function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-gutter lg:gap-space-xl">
           {/* Logo & Info */}
           <div className="lg:col-span-2 flex flex-col gap-space-md">
-            <div className="flex items-center gap-space-sm">
-              <img
-                alt="OpsFlow Logo"
-                className="h-8 w-auto object-contain"
-                src="/logo.png"
-              />
-              <span className="font-headline-md text-headline-md text-inverse-on-surface">
-                OpsFlow
-              </span>
-            </div>
+            <Logo size="md" to="/" onDark={true} />
             <p className="font-body-md text-body-md text-outline-variant max-w-sm">
               Your work, connected. Manage projects, coordinate teams and keep everything moving with OpsFlow.
             </p>

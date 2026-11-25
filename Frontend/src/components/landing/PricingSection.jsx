@@ -86,7 +86,7 @@ export default function PricingSection() {
               </ul>
             </div>
             <Link
-              to="/login"
+              to="/register"
               className="w-full py-2.5 rounded-lg bg-surface-container text-on-surface font-label-md text-label-md text-center hover:bg-surface-container-highest transition-colors"
             >
               Get Started Free
@@ -137,7 +137,7 @@ export default function PricingSection() {
               </ul>
             </div>
             <Link
-              to="/login"
+              to="/register"
               className="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md text-center hover:bg-primary shadow transition-colors"
             >
               Choose Pro

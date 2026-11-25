@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import Logo from '../common/Logo';
 
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -8,16 +9,7 @@ export default function Navbar() {
     <header className="sticky top-0 z-50 w-full bg-surface-container-lowest/90 backdrop-blur-md shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
       <div className="h-16 max-w-7xl mx-auto px-margin flex items-center justify-between gap-space-md">
         {/* Logo */}
-        <Link to="/" className="flex items-center gap-space-sm">
-          <img
-            alt="OpsFlow Logo"
-            className="h-8 w-auto object-contain"
-            src="/logo.png"
-          />
-          <span className="font-headline-md text-headline-md text-on-surface">
-            OpsFlow
-          </span>
-        </Link>
+        <Logo size="navbar" to="/" />
 
         {/* Desktop Navigation */}
         <nav className="hidden md:flex items-center gap-space-lg">
@@ -61,17 +53,12 @@ export default function Navbar() {
           >
             Login
           </Link>
-          <a
-            href="/#pricing"
+          <Link
+            to="/register"
             className="inline-flex items-center justify-center px-space-lg py-space-xs rounded-full bg-primary-container text-on-primary font-label-md text-label-md hover:bg-primary transition-colors shadow-sm"
           >
             Get Started Free
-          </a>
-          <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-on-primary text-[18px]">
-              person
-            </span>
-          </div>
+          </Link>
           {/* Mobile menu trigger */}
           <button
             aria-label="Toggle Mobile Menu"
