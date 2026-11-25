@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 
 export default function HeroSection() {
   return (
@@ -32,15 +33,15 @@ export default function HeroSection() {
           </p>
 
           <div className="flex flex-wrap items-center gap-space-sm pt-space-xs w-full sm:w-auto">
-            <a
+            <Link
+              to="/register"
               className="inline-flex items-center justify-center gap-space-xs px-space-lg py-3 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md hover:bg-primary shadow-sm hover:shadow transition-all group"
-              href="/#pricing"
             >
               <span>Get Started Free</span>
               <span className="material-symbols-outlined text-[18px] group-hover:translate-x-0.5 transition-transform">
                 arrow_forward
               </span>
-            </a>
+            </Link>
             <a
               className="inline-flex items-center justify-center gap-space-xs px-space-lg py-3 rounded-lg bg-surface-container text-on-surface font-label-md text-label-md hover:bg-surface-container-highest transition-colors"
               href="/#features"
