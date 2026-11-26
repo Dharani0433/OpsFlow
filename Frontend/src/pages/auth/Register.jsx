@@ -23,7 +23,7 @@ import {
  * Implements:
  * - SplitAuthLayout with 'register' preview panel
  * - Multi-tenant workspace onboarding form
- * - Implements approved passphrase security policy (min 15 chars, max 128)
+ * - Implements approved password policy (min 8 chars, max 128)
  * - Dynamic PasswordStrength guidance indicator
  * - Matching password confirmation validation
  * - Unchecked Terms of Service and Privacy Policy checkbox
@@ -166,7 +166,7 @@ export default function Register() {
                 setPassword(e.target.value);
                 if (errors.password) setErrors((prev) => ({ ...prev, password: null }));
               }}
-              placeholder="Create a strong password (15+ chars)"
+              placeholder="Create a strong password (8+ chars)"
               error={errors.password}
               autoComplete="new-password"
               required

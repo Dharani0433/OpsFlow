@@ -76,15 +76,20 @@ describe('OpsFlow Authentication Validation Suite', () => {
   });
 
   describe('Password Boundary & Passphrase Policy', () => {
-    test('boundary: 14 characters rejected', () => {
-      const pass14 = 'a'.repeat(14);
+    test('boundary: 7 characters rejected', () => {
+      const pass7 = 'a'.repeat(7);
       assert.strictEqual(
-        validateNewPassword(pass14),
+        validateNewPassword(pass7),
         `Password must be at least ${PASSWORD_MIN_LENGTH} characters`
       );
     });
 
-    test('boundary: 15 characters accepted (minimum length)', () => {
+    test('boundary: 8 characters accepted (minimum length)', () => {
+      const pass8 = 'a'.repeat(8);
+      assert.strictEqual(validateNewPassword(pass8), null);
+    });
+
+    test('boundary: 15 characters accepted', () => {
       const pass15 = 'a'.repeat(15);
       assert.strictEqual(validateNewPassword(pass15), null);
     });
@@ -133,8 +138,9 @@ describe('OpsFlow Authentication Validation Suite', () => {
       assert.strictEqual(validateNewPassword(emojiPassphrase), null);
     });
 
-    test('login password does not enforce 15-character new-password rule', () => {
+    test('login password does not enforce 8-character new-password rule', () => {
       assert.strictEqual(validateLoginPassword(''), 'Password is required');
+      assert.strictEqual(validateLoginPassword('short5'), null);
       assert.strictEqual(validateLoginPassword('short8'), null);
       assert.strictEqual(validateLoginPassword('legacy_password_10'), null);
     });
@@ -168,26 +174,45 @@ describe('OpsFlow Authentication Validation Suite', () => {
       assert.strictEqual(result.label, 'None');
     });
 
-    test('returns score 1 for passwords < 10 chars', () => {
+    test('returns score 1 for passwords < 8 chars', () => {
       const result = calculatePasswordStrength('short');
       assert.strictEqual(result.score, 1);
       assert.strictEqual(result.label, 'Too short');
     });
 
-    test('returns score 2 for passwords between 10 and 14 chars', () => {
-      const result = calculatePasswordStrength('123456789012');
+    test('returns score 2 for passwords between 8 and 11 chars', () => {
+      const result = calculatePasswordStrength('1234567890');
       assert.strictEqual(result.score, 2);
+      assert.strictEqual(result.label, 'Weak');
     });
 
-    test('returns score 3 for baseline 15-character password', () => {
-      const result = calculatePasswordStrength('abcdefghijklmno');
+    test('returns score 3 for baseline 12-character password', () => {
+      const result = calculatePasswordStrength('abcdefghijkl');
       assert.strictEqual(result.score, 3);
+      assert.strictEqual(result.label, 'Good');
     });
 
     test('returns score 4 (Strong) for multi-word passphrases with spaces', () => {
       const result = calculatePasswordStrength('correct horse battery staple');
       assert.strictEqual(result.score, 4);
       assert.strictEqual(result.label, 'Strong passphrase');
+    });
+
+    test('does not classify short passwords containing spaces as strong', () => {
+      // < 8 characters with spaces: must be score 1 (Too short), never strong
+      const sub8WithSpace = calculatePasswordStrength('a b c');
+      assert.strictEqual(sub8WithSpace.score, 1);
+      assert.strictEqual(sub8WithSpace.label, 'Too short');
+
+      // 8-11 characters with spaces: must be score 2 (Weak), never strong
+      const weakWithSpace = calculatePasswordStrength('pass word');
+      assert.strictEqual(weakWithSpace.score, 2);
+      assert.strictEqual(weakWithSpace.label, 'Weak');
+
+      // 12-15 characters with spaces: must be score 3 (Good), not score 4
+      const moderateWithSpace = calculatePasswordStrength('cat dog bird 1');
+      assert.strictEqual(moderateWithSpace.score, 3);
+      assert.strictEqual(moderateWithSpace.label, 'Good');
     });
   });
 
@@ -234,11 +259,11 @@ describe('OpsFlow Authentication Validation Suite', () => {
       assert.strictEqual(res.field, 'token');
     });
 
-    test('rejects form when new password violates 15-character minimum', () => {
+    test('rejects form when new password violates 8-character minimum', () => {
       const res = validateResetPasswordForm({
         token: 'valid-token-12345',
-        newPassword: 'short-pass',
-        confirmPassword: 'short-pass',
+        newPassword: 'short',
+        confirmPassword: 'short',
       });
       assert.strictEqual(res.isValid, false);
       assert.strictEqual(res.field, 'newPassword');
@@ -322,12 +347,12 @@ describe('OpsFlow Authentication Validation Suite', () => {
       assert.strictEqual(res.errors.fullName, 'Full name is required');
     });
 
-    test('accept-invitation form rejects password under 15 characters', () => {
+    test('accept-invitation form rejects password under 8 characters', () => {
       const res = validateAcceptInvitationForm({
         token: 'inv_tok_valid1234',
         fullName: 'Alex Morgan',
-        password: 'short-password',
-        confirmPassword: 'short-password',
+        password: 'short',
+        confirmPassword: 'short',
         termsAgreed: true,
       });
       assert.strictEqual(res.isValid, false);

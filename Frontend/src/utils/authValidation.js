@@ -1,8 +1,8 @@
 /**
  * OpsFlow Authentication & Form Validation Utilities
  *
- * Implements the approved modern passphrase security policy:
- * - Minimum 15 characters for new passwords (passphrase model)
+ * Implements the approved password security policy (updated Milestone B2):
+ * - Minimum 8 characters for new passwords (development-stage decision; requires security review before production)
  * - Maximum supported at least 64 characters (up to 128 supported)
  * - Allows spaces and passphrases
  * - No mandatory uppercase, lowercase, number, or special-symbol combinations
@@ -12,7 +12,7 @@
  * Full security validation will be enforced server-side by the backend API.
  */
 
-export const PASSWORD_MIN_LENGTH = 15;
+export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
 
 /**
@@ -131,7 +131,7 @@ export function calculatePasswordStrength(password = '') {
   const checks = [
     {
       id: 'length',
-      label: `At least ${PASSWORD_MIN_LENGTH} characters (passphrases recommended)`,
+      label: `At least ${PASSWORD_MIN_LENGTH} characters`,
       met: length >= PASSWORD_MIN_LENGTH,
     },
     {
@@ -142,7 +142,7 @@ export function calculatePasswordStrength(password = '') {
     {
       id: 'extended',
       label: 'Supports long passphrases (up to 128 characters)',
-      met: length >= 20,
+      met: length >= 16,
     },
   ];
 
@@ -156,7 +156,8 @@ export function calculatePasswordStrength(password = '') {
     };
   }
 
-  if (length < 10) {
+  // Under minimum 8 characters: always Too short (score 1), even if it contains spaces
+  if (length < PASSWORD_MIN_LENGTH) {
     return {
       score: 1,
       label: 'Too short',
@@ -166,18 +167,21 @@ export function calculatePasswordStrength(password = '') {
     };
   }
 
-  if (length < PASSWORD_MIN_LENGTH) {
+  // 8 to 11 characters: Weak (score 2), regardless of whether it contains spaces
+  if (length < 12) {
     return {
       score: 2,
-      label: 'Weak — Need 15+ characters',
+      label: 'Weak',
       color: 'bg-amber-500',
       percent: 50,
       checks,
     };
   }
 
-  // Length >= 15
-  if (length >= PASSWORD_MIN_LENGTH && (password.includes(' ') || length >= 22)) {
+  // To qualify for Strong passphrase (score 4):
+  // Must be at least 16 characters AND contain spaces (multi-word passphrase), OR length >= 20.
+  // Short passwords with spaces (e.g. 8-15 characters) are NEVER classified as strong.
+  if ((length >= 16 && password.includes(' ')) || length >= 20) {
     return {
       score: 4,
       label: 'Strong passphrase',
@@ -187,6 +191,7 @@ export function calculatePasswordStrength(password = '') {
     };
   }
 
+  // 12 to 15 characters (with or without spaces), or 16-19 characters without spaces: Good (score 3)
   return {
     score: 3,
     label: 'Good',
@@ -268,7 +273,7 @@ export function validateInvitationToken(token) {
  *
  * Enforces:
  * - Full name presence (min 2 chars)
- * - Modern passphrase policy (15–128 characters, spaces and Unicode allowed)
+ * - Password policy (8–128 characters, spaces and Unicode allowed)
  * - Exact matching password confirmation
  * - Explicit agreement to Terms and Privacy Policy (unchecked by default)
  * - Token presence check

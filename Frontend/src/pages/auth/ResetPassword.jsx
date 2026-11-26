@@ -23,7 +23,7 @@ import {
  * - Centered AuthCard with lock_reset icon
  * - Missing or invalid token alert state with "Request new link" action
  * - New password and Confirm password inputs with accessible visibility toggles
- * - Dynamic PasswordStrength meter implementing approved 15–128 character passphrase policy
+ * - Dynamic PasswordStrength meter implementing approved 8–128 character password policy
  * - Matching password confirmation validation
  * - Secure token handling (not logged, not cached in localStorage/sessionStorage)
  * - Prototype preview feedback on successful submission
@@ -151,7 +151,7 @@ export default function ResetPassword() {
                       setErrors((prev) => ({ ...prev, newPassword: null }));
                     }
                   }}
-                  placeholder="Enter a strong passphrase (15+ chars)"
+                  placeholder="Enter a strong password (8+ chars)"
                   required
                   autoComplete="new-password"
                   error={errors.newPassword}

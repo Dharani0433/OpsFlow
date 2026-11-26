@@ -25,7 +25,7 @@ import {
  * - Multi-tenant isolation: invitation joins an existing organization; does NOT create one
  * - Read-only organization details: Name, initials avatar, assigned role, and invited email
  * - NO role dropdown (role is assigned strictly by workspace admin in the invitation record)
- * - Modern passphrase policy (15–128 characters, spaces and Unicode allowed)
+ * - Password policy (8–128 characters, spaces and Unicode allowed)
  * - Dynamic PasswordStrength meter
  * - Required Terms of Service and Privacy Policy checkbox (unchecked by default)
  * - Existing user sign-in option ("Already have an active OpsFlow account? Sign in...")
