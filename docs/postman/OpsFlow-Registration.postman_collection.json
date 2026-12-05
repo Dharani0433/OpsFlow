@@ -1,0 +1,474 @@
+{
+  "info": {
+    "_postman_id": "a7e9b2d0-4b49-4b4a-9f8e-opsflow-reg-b4",
+    "name": "OpsFlow - Organization Registration API (B4.9)",
+    "description": "OpsFlow authentication registration, health, and readiness verification collection.\n\nRATE LIMIT NOTICE:\nThe default registration limiter (REGISTRATION_RATE_LIMIT) permits 5 requests per 15 minutes (900,000 ms) per client IP on POST /api/auth/register across all outcomes (201, 400, 409, 413, 415). Running the entire collection sequentially against a single local backend instance will trigger HTTP 429 RATE_LIMIT_EXCEEDED on the 6th registration request within the window. Functional scenarios and rate-limit scenarios are separated into distinct folders, and no rate-limit reset or bypass endpoint exists.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000",
+      "type": "string"
+    },
+    {
+      "key": "syntheticTag",
+      "value": "demo001",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health and Readiness",
+      "description": "Operational health and readiness probes. Unaffected by the registration rate limiter.",
+      "item": [
+        {
+          "name": "GET Health Probe (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Health payload confirms running API', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.message).to.eql('OpsFlow API is running');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "health"]
+            }
+          }
+        },
+        {
+          "name": "GET Readiness Probe (200 / 503)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 or 503', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 503]);",
+                  "});",
+                  "pm.test('Readiness response exposes status without database credentials', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.have.property('success');",
+                  "  pm.expect(JSON.stringify(body)).to.not.include('postgresql://');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/ready",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "ready"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Functional Registration Scenarios (5 req / 15 min window)",
+      "description": "Synthetic functional scenarios for POST /api/auth/register. Note: Every request to POST /api/auth/register consumes 1 request from the 5-per-15-minute IP budget.",
+      "item": [
+        {
+          "name": "Register Organization - Success (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "pm.test('Returns projected registration contract without passwordHash', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.message).to.eql('Registration successful.');",
+                  "  pm.expect(body.data.user.emailVerified).to.eql(false);",
+                  "  pm.expect(body.data.user).to.not.have.property('passwordHash');",
+                  "  pm.expect(body.data.membership.role).to.eql('OWNER');",
+                  "  pm.expect(body.data.membership.status).to.eql('ACTIVE');",
+                  "  pm.expect(body.data.nextAction).to.eql('VERIFY_EMAIL');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"  Acme Synthetic {{syntheticTag}}  \",\n  \"fullName\": \"  Ada Synthetic  \",\n  \"email\": \"  ada.{{syntheticTag}}@example.test  \",\n  \"password\": \"Example!Passphrase99\",\n  \"confirmPassword\": \"Example!Passphrase99\",\n  \"acceptTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Register Organization - Invalid Email (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Returns approved VALIDATION_ERROR contract', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(false);",
+                  "  pm.expect(body.code).to.eql('VALIDATION_ERROR');",
+                  "  pm.expect(body.message).to.eql('Please check your registration details.');",
+                  "  pm.expect(body.errors[0].field).to.eql('email');",
+                  "  pm.expect(body.errors[0].message).to.eql('Please provide a valid email address.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Acme Synthetic Corp\",\n  \"fullName\": \"Ada Synthetic\",\n  \"email\": \"not-a-valid-email\",\n  \"password\": \"Example!Passphrase99\",\n  \"confirmPassword\": \"Example!Passphrase99\",\n  \"acceptTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Register Organization - Password Mismatch (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Reports confirmPassword mismatch safely', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('VALIDATION_ERROR');",
+                  "  pm.expect(body.errors[0].field).to.eql('confirmPassword');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Acme Synthetic Corp\",\n  \"fullName\": \"Ada Synthetic\",\n  \"email\": \"mismatch@example.test\",\n  \"password\": \"Example!Passphrase99\",\n  \"confirmPassword\": \"Different!Passphrase88\",\n  \"acceptTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Register Organization - Missing Terms Acceptance (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Rejects acceptTerms=false', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('VALIDATION_ERROR');",
+                  "  pm.expect(body.errors[0].field).to.eql('acceptTerms');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Acme Synthetic Corp\",\n  \"fullName\": \"Ada Synthetic\",\n  \"email\": \"terms@example.test\",\n  \"password\": \"Example!Passphrase99\",\n  \"confirmPassword\": \"Example!Passphrase99\",\n  \"acceptTerms\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Register Organization - Unexpected Role/Verification Fields (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Rejects unexpected fields without echoing field names', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('VALIDATION_ERROR');",
+                  "  pm.expect(body.errors[0].field).to.eql('body');",
+                  "  pm.expect(body.errors[0].message).to.eql('Unexpected fields are not allowed.');",
+                  "  pm.expect(JSON.stringify(body)).to.not.include('emailVerified');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Acme Synthetic Corp\",\n  \"fullName\": \"Ada Synthetic\",\n  \"email\": \"extra@example.test\",\n  \"password\": \"Example!Passphrase99\",\n  \"confirmPassword\": \"Example!Passphrase99\",\n  \"acceptTerms\": true,\n  \"role\": \"ADMIN\",\n  \"emailVerified\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Register Organization - Duplicate Normalized Email (409)",
+          "description": "Prerequisite: Run 'Register Organization - Success (201)' first with the same {{syntheticTag}}.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "pm.test('Returns generic REGISTRATION_CONFLICT response', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.eql({",
+                  "    success: false,",
+                  "    code: 'REGISTRATION_CONFLICT',",
+                  "    message: 'Unable to complete registration.'",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Second Synthetic Org\",\n  \"fullName\": \"Ada Duplicate\",\n  \"email\": \"  ADA.{{syntheticTag}}@EXAMPLE.TEST  \",\n  \"password\": \"Example!Passphrase99\",\n  \"confirmPassword\": \"Example!Passphrase99\",\n  \"acceptTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Register Organization - Unsupported Content-Type (415)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 415', function () {",
+                  "  pm.response.to.have.status(415);",
+                  "});",
+                  "pm.test('Returns UNSUPPORTED_MEDIA_TYPE JSON error', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.eql({",
+                  "    success: false,",
+                  "    code: 'UNSUPPORTED_MEDIA_TYPE',",
+                  "    message: 'Content-Type must be application/json.'",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "plain text payload"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Register Organization - Malformed JSON (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Returns malformed JSON error', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.eql({",
+                  "    success: false,",
+                  "    message: 'Malformed JSON payload in request body'",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"companyName\": invalidJson}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Rate-Limit Scenario (6th Request -> 429)",
+      "description": "Separated from functional scenarios. Prerequisite: Send 5 requests to POST /api/auth/register within 15 minutes from the same IP, then run this 6th request to observe HTTP 429 and Retry-After.",
+      "item": [
+        {
+          "name": "Register Organization - 6th Request Blocked (429)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 429', function () {",
+                  "  pm.response.to.have.status(429);",
+                  "});",
+                  "pm.test('Includes valid Retry-After and RATE_LIMIT_EXCEEDED envelope', function () {",
+                  "  const retryAfter = Number(pm.response.headers.get('Retry-After'));",
+                  "  pm.expect(retryAfter).to.be.above(0);",
+                  "  pm.expect(pm.response.json()).to.eql({",
+                  "    success: false,",
+                  "    code: 'RATE_LIMIT_EXCEEDED',",
+                  "    message: 'Too many requests. Please try again later.'",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Sixth Request Corp\",\n  \"fullName\": \"Ada RateLimited\",\n  \"email\": \"ratelimit6@example.test\",\n  \"password\": \"Example!Passphrase99\",\n  \"confirmPassword\": \"Example!Passphrase99\",\n  \"acceptTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
