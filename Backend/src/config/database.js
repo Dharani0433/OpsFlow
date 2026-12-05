@@ -39,15 +39,58 @@ let disconnected = false;
 let inFlightQueryPromise = null;
 let inFlightDisconnectPromise = null;
 
+function safeReadStringProp(obj, prop) {
+  try {
+    const val = obj[prop];
+    return typeof val === 'string' ? val : '';
+  } catch (_err) {
+    return '';
+  }
+}
+
+function safeReadCodeProp(obj) {
+  try {
+    const val = obj.code;
+    if (typeof val === 'string' || typeof val === 'number') {
+      return String(val);
+    }
+    return '';
+  } catch (_err) {
+    return '';
+  }
+}
+
+function safeReadToString(obj) {
+  try {
+    if (typeof obj.toString !== 'function') {
+      return '';
+    }
+    const str = obj.toString();
+    return typeof str === 'string' && str !== '[object Object]' ? str : '';
+  } catch (_err) {
+    return '';
+  }
+}
+
 /**
  * Sanitizes database error messages and exceptions using an allowlist approach.
  * Returns safe diagnostic classifications for known errors and a safe generic
  * fallback for all unknown errors, ensuring no credentials, URLs, or table data leak.
+ * Resilient against null-prototype objects, throwing getters, and malformed error shapes.
  */
 export function sanitizeDatabaseErrorMessage(err) {
   if (!err) return 'Unknown database error';
-  const raw = typeof err === 'string' ? err : err.message || err.toString() || '';
-  const code = typeof err === 'object' && err?.code ? String(err.code) : '';
+
+  let raw = '';
+  let code = '';
+
+  if (typeof err === 'string') {
+    raw = err;
+  } else if (typeof err === 'object') {
+    raw = safeReadStringProp(err, 'message') || safeReadToString(err);
+    code = safeReadCodeProp(err);
+  }
+
   const lower = raw.toLowerCase();
 
   // Allowlisted error classifications based on known error codes and standard error patterns

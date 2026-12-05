@@ -3,47 +3,88 @@ import helmet from 'helmet';
 import cors from 'cors';
 import { env } from './config/env.js';
 import healthRoutes from './routes/health.routes.js';
+import authRoutes from './routes/auth.routes.js';
 import { notFoundHandler } from './middleware/notFound.js';
-import { errorHandler } from './middleware/errorHandler.js';
+import { createScopedBodyParser, errorHandler } from './middleware/errorHandler.js';
+import { createRegistrationRateLimiter } from './middleware/rateLimiter.js';
+import { requireJsonContentType } from './middleware/validateRequest.js';
 
-const app = express();
+/**
+ * Express application factory.
+ * Supports optional router and registration rate limiter injection for isolated tests
+ * while preserving canonical defaults (`trust proxy` disabled, 100 KB parsers, and
+ * `REGISTRATION_RATE_LIMIT` on POST /api/auth/register).
+ *
+ * Execution order for POST /api/auth/register:
+ * 1. Helmet security headers and CORS
+ * 2. Registration rate limiter (before body parsing, hashing, or DB work)
+ * 3. Registration JSON content-type enforcement (before body parsing)
+ * 4. Scoped JSON and URL-encoded body parsers (100 KB limit)
+ * 5. Auth router -> validateRequest -> registerController -> registerOrganization -> PostgreSQL
+ *
+ * @param {Object} [options]
+ * @param {import('express').Router} [options.authRouter]
+ * @param {import('express').RequestHandler} [options.registrationRateLimiter]
+ * @returns {import('express').Express}
+ */
+export function createApp(options = {}) {
+  const app = express();
 
-// 1. Helmet security headers
-app.use(helmet());
+  // Keep proxy trust explicitly disabled for current local deployment
+  app.set('trust proxy', false);
 
-// 2. Explicit CORS origin configuration
-// Allows only configured frontend origin and avoids wildcard '*' with credentials
-const allowedOrigins = [env.FRONTEND_URL];
+  const registrationRateLimiter =
+    options.registrationRateLimiter || createRegistrationRateLimiter();
+  app.locals.registrationRateLimiter = registrationRateLimiter;
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. server-to-server, curl, Postman)
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(null, false);
-      }
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
-  })
-);
+  // 1. Helmet security headers
+  app.use(helmet());
 
-// 3. JSON body parser with strict size limit
-app.use(express.json({ limit: '100kb' }));
+  // 2. Explicit CORS origin configuration
+  // Allows only configured frontend origin and avoids wildcard '*' with credentials
+  const allowedOrigins = [env.FRONTEND_URL];
 
-// 4. URL-encoded body parser
-app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        // Allow requests with no origin (e.g. server-to-server, curl, Postman)
+        if (!origin || allowedOrigins.includes(origin)) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    })
+  );
 
-// 5. API Routes
-app.use('/api', healthRoutes);
+  // 3. Registration-only pre-parser guards (rate limit -> JSON content-type)
+  // Matches the exact route variants accepted by authRouter POST /register
+  app.post('/api/auth/register', registrationRateLimiter, requireJsonContentType());
 
-// 6. 404 Catch-All Handler
-app.use(notFoundHandler);
+  // 4. Scoped JSON body parser with strict 100kb size limit
+  app.use(createScopedBodyParser(express.json({ limit: '100kb' }), 'json'));
 
-// 7. Centralized Error Handler
-app.use(errorHandler);
+  // 5. Scoped URL-encoded body parser with strict 100kb size limit (preserved for unrelated routes)
+  app.use(
+    createScopedBodyParser(express.urlencoded({ extended: true, limit: '100kb' }), 'urlencoded')
+  );
+
+  // 6. API Routes
+  app.use('/api', healthRoutes);
+  app.use('/api/auth', options.authRouter || authRoutes);
+
+  // 7. 404 Catch-All Handler
+  app.use(notFoundHandler);
+
+  // 8. Centralized Error Handler
+  app.use(errorHandler);
+
+  return app;
+}
+
+const app = createApp();
 
 export default app;
