@@ -9,6 +9,12 @@ import {
   RegistrationError,
   REGISTRATION_ERROR_CODES,
 } from '../services/registration.service.js';
+import {
+  VerificationError,
+  VERIFICATION_ERROR_CODES,
+} from '../services/verification.service.js';
+import { AuthError, AUTH_ERROR_CODES } from '../services/auth.service.js';
+import { EmailDeliveryError } from '../services/email.service.js';
 
 const ALLOWED_LOG_METHODS = new Set([
   'GET',
@@ -244,6 +250,91 @@ export function createErrorHandler(options = {}) {
         success: false,
         code: 'INTERNAL_SERVER_ERROR',
         message: 'Unable to complete registration due to an internal error.',
+      });
+    }
+
+    // 3b. Handle trusted VerificationError instances via explicit allowlist mapping ONLY
+    if (safeInstanceOf(err, VerificationError)) {
+      const verifyCode = safeGetProp(err, 'code');
+      if (verifyCode === VERIFICATION_ERROR_CODES.INVALID_OR_EXPIRED_TOKEN) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_OR_EXPIRED_TOKEN',
+          message: 'Verification link is invalid or has expired.',
+        });
+      }
+
+      if (verifyCode === VERIFICATION_ERROR_CODES.VALIDATION_ERROR) {
+        return res.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message: 'Please check your verification details.',
+        });
+      }
+
+      return res.status(500).json({
+        success: false,
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Unable to process verification request due to an internal error.',
+      });
+    }
+
+    // 3c. Handle sanitized EmailDeliveryError without leaking SMTP/provider details
+    if (safeInstanceOf(err, EmailDeliveryError)) {
+      return res.status(503).json({
+        success: false,
+        code: 'EMAIL_DELIVERY_FAILED',
+        message: 'Unable to send email at this time. Please try again later.',
+      });
+    }
+
+    // 3d. Handle trusted AuthError instances via explicit allowlist mapping ONLY
+    if (safeInstanceOf(err, AuthError)) {
+      const authCode = safeGetProp(err, 'code');
+      if (authCode === AUTH_ERROR_CODES.INVALID_CREDENTIALS) {
+        return res.status(401).json({
+          success: false,
+          code: 'INVALID_CREDENTIALS',
+          message: 'Invalid email or password.',
+        });
+      }
+
+      if (authCode === AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED) {
+        return res.status(403).json({
+          success: false,
+          code: 'EMAIL_NOT_VERIFIED',
+          message: 'Please verify your email address before logging in.',
+        });
+      }
+
+      if (authCode === AUTH_ERROR_CODES.UNAUTHENTICATED) {
+        return res.status(401).json({
+          success: false,
+          code: 'UNAUTHENTICATED',
+          message: 'Authentication required.',
+        });
+      }
+
+      if (authCode === AUTH_ERROR_CODES.CSRF_VALIDATION_FAILED) {
+        return res.status(403).json({
+          success: false,
+          code: 'CSRF_VALIDATION_FAILED',
+          message: 'Invalid or missing CSRF token.',
+        });
+      }
+
+      if (authCode === AUTH_ERROR_CODES.VALIDATION_ERROR) {
+        return res.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message: 'Please check your login credentials.',
+        });
+      }
+
+      return res.status(500).json({
+        success: false,
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Unable to process authentication request due to an internal error.',
       });
     }
 

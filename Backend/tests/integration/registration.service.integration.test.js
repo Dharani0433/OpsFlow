@@ -143,10 +143,18 @@ describe('Registration Service PostgreSQL Integration Tests (Milestone B4.6)', (
     expect(dbMembership.role).toBe(MembershipRole.OWNER);
     expect(dbMembership.status).toBe(MembershipStatus.ACTIVE);
 
-    // Ensure no Session, AuthToken, or Invitation records were created
+    // Ensure 1 EMAIL_VERIFICATION AuthToken was issued for this user and zero sessions/invitations exist
     expect(await prisma.session.count()).toBe(0);
-    expect(await prisma.authToken.count()).toBe(0);
     expect(await prisma.invitation.count()).toBe(0);
+    const issuedTokens = await prisma.authToken.findMany({ where: { userId: dbUser.id } });
+    expect(issuedTokens).toHaveLength(1);
+    expect(issuedTokens[0].type).toBe('EMAIL_VERIFICATION');
+    expect(issuedTokens[0].tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(issuedTokens[0].usedAt).toBeNull();
+    expect(issuedTokens[0].revokedAt).toBeNull();
+    expect(issuedTokens[0].expiresAt.getTime()).toBeGreaterThan(
+      issuedTokens[0].createdAt.getTime()
+    );
   });
 
   test('verifies actual Prisma 7 adapter P2002 error metadata for duplicate user email and organization slug', async () => {

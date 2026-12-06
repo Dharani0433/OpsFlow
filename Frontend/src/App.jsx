@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { Routes, Route, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
 /* Public Layout & Pages */
 import PublicLayout from './layouts/PublicLayout';
@@ -14,6 +15,30 @@ import ForgotPassword from './pages/auth/ForgotPassword';
 import ResetPassword from './pages/auth/ResetPassword';
 import AcceptInvitation from './pages/auth/AcceptInvitation';
 import SelectWorkspace from './pages/auth/SelectWorkspace';
+import AccountSession from './pages/auth/AccountSession';
+
+/**
+ * Protects authenticated routes cleanly while waiting for initial /api/auth/me check.
+ */
+function RequireAuth({ children }) {
+  const { isAuthenticated, isLoading } = useAuth();
+  const location = useLocation();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-surface text-on-surface-variant text-sm">
+        Checking session...
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    const redirectTarget = `${location.pathname}${location.search || ''}`;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(redirectTarget)}`} replace />;
+  }
+
+  return children;
+}
 
 /**
  * Route Metadata & Scroll Restoration Manager
@@ -21,7 +46,7 @@ import SelectWorkspace from './pages/auth/SelectWorkspace';
  * Requirements:
  * - Automatically scrolls to top on route change.
  * - Sets route-specific document titles.
- * - Ensures consistent browser history and title display across all 7 auth pages.
+ * - Ensures consistent browser history and title display across all auth pages.
  */
 function RouteMetadataManager() {
   const location = useLocation();
@@ -40,6 +65,7 @@ function RouteMetadataManager() {
       '/reset-password': 'Reset Password — OpsFlow',
       '/accept-invitation': 'Accept Invitation — OpsFlow',
       '/select-workspace': 'Choose Workspace — OpsFlow',
+      '/account': 'Account Session — OpsFlow',
     };
 
     document.title = titles[location.pathname] || 'Page Not Found — OpsFlow';
@@ -50,7 +76,7 @@ function RouteMetadataManager() {
 
 export default function App() {
   return (
-    <>
+    <AuthProvider>
       <RouteMetadataManager />
       <Routes>
         {/* Public Marketing Route */}
@@ -66,10 +92,18 @@ export default function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/accept-invitation" element={<AcceptInvitation />} />
         <Route path="/select-workspace" element={<SelectWorkspace />} />
+        <Route
+          path="/account"
+          element={
+            <RequireAuth>
+              <AccountSession />
+            </RequireAuth>
+          }
+        />
 
         {/* Catch-all 404 Route */}
         <Route path="*" element={<NotFound />} />
       </Routes>
-    </>
+    </AuthProvider>
   );
 }

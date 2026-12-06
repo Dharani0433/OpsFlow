@@ -227,10 +227,15 @@ describe('Registration HTTP API PostgreSQL Integration Tests (Milestone B4.7)', 
     expect(dbUser.passwordHash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
     expect(await verifyPassword(dbUser.passwordHash, exactPassword)).toBe(true);
 
-    // Ensure no sessions, auth tokens, or invitations exist
+    // Ensure 1 EMAIL_VERIFICATION AuthToken was issued for the registered user and zero sessions/invitations exist
     expect(await prisma.session.count()).toBe(0);
-    expect(await prisma.authToken.count()).toBe(0);
     expect(await prisma.invitation.count()).toBe(0);
+    const issuedTokens = await prisma.authToken.findMany({ where: { userId: dbUser.id } });
+    expect(issuedTokens).toHaveLength(1);
+    expect(issuedTokens[0].type).toBe('EMAIL_VERIFICATION');
+    expect(issuedTokens[0].tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(issuedTokens[0].usedAt).toBeNull();
+    expect(issuedTokens[0].revokedAt).toBeNull();
   });
 
   test('duplicate normalized email via HTTP returns exact 409 REGISTRATION_CONFLICT without partial records', async () => {
