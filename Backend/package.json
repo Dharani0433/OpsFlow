@@ -11,7 +11,8 @@
     "test:unit": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathIgnorePatterns=tests/integration --runInBand",
     "test:integration": "node src/run-integration-tests.js tests/integration --runInBand",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage --runInBand",
-    "migrate:test": "node src/migrate-test-db.js"
+    "migrate:test": "node src/migrate-test-db.js",
+    "seed:demo": "node src/seed-demo.js"
   },
   "keywords": [
     "opsflow",
