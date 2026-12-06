@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApiClient, readCookie, ApiError } from './apiClient.js';
+import { getVisibleNavigation } from '../utils/workspaceNavigation.js';
 
 describe('OpsFlow Frontend API Client & CSRF/Cookie Handling (B10)', () => {
   test('readCookie extracts target cookie safely without throwing on malformed values', () => {
@@ -84,5 +85,55 @@ describe('OpsFlow Frontend API Client & CSRF/Cookie Handling (B10)', () => {
         return true;
       }
     );
+  });
+
+  test('business API helpers attach X-Organization-Id and X-CSRF-Token on workspace mutations', async () => {
+    const calls = [];
+    const client = createApiClient({
+      baseUrl: 'http://localhost:5000',
+      getCookieSource: () => 'opsflow_csrf=csrf-biz-999',
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map([['content-type', 'application/json']]),
+          async json() {
+            return { success: true, data: {} };
+          },
+        };
+      },
+    });
+
+    const orgId = '11111111-1111-4111-8111-111111111111';
+    await client.projects.list(orgId, { status: 'ACTIVE', search: 'core' });
+    assert.strictEqual(calls[0].url, 'http://localhost:5000/api/projects?status=ACTIVE&search=core');
+    assert.strictEqual(calls[0].init.headers['X-Organization-Id'], orgId);
+    assert.strictEqual(calls[0].init.headers['X-CSRF-Token'], undefined);
+
+    await client.tasks.transition(orgId, 'task-1', { status: 'IN_PROGRESS' });
+    assert.strictEqual(calls[1].url, 'http://localhost:5000/api/tasks/task-1/transition');
+    assert.strictEqual(calls[1].init.headers['X-Organization-Id'], orgId);
+    assert.strictEqual(calls[1].init.headers['X-CSRF-Token'], 'csrf-biz-999');
+
+    await client.dashboard.getOverview(orgId);
+    assert.strictEqual(calls[2].url, 'http://localhost:5000/api/dashboards/overview');
+    assert.strictEqual(calls[2].init.headers['X-Organization-Id'], orgId);
+
+    await client.analytics.get(orgId, { projectId: 'proj-1' });
+    assert.strictEqual(calls[3].url, 'http://localhost:5000/api/analytics?projectId=proj-1');
+  });
+
+  test('getVisibleNavigation filters sidebar entries accurately by workspace role', () => {
+    assert.deepStrictEqual(getVisibleNavigation(null), []);
+    const devKeys = getVisibleNavigation('DEVELOPER').map((i) => i.key);
+    assert.ok(!devKeys.includes('analytics'));
+    assert.ok(!devKeys.includes('team'));
+    assert.ok(devKeys.includes('projects'));
+    assert.ok(devKeys.includes('tasks'));
+
+    const ownerKeys = getVisibleNavigation('OWNER').map((i) => i.key);
+    assert.ok(ownerKeys.includes('analytics'));
+    assert.ok(ownerKeys.includes('team'));
   });
 });

@@ -15,6 +15,7 @@ import {
 } from '../services/verification.service.js';
 import { AuthError, AUTH_ERROR_CODES } from '../services/auth.service.js';
 import { EmailDeliveryError } from '../services/email.service.js';
+import { BusinessError, BUSINESS_ERROR_CODES } from '../utils/businessError.js';
 
 const ALLOWED_LOG_METHODS = new Set([
   'GET',
@@ -335,6 +336,37 @@ export function createErrorHandler(options = {}) {
         success: false,
         code: 'INTERNAL_SERVER_ERROR',
         message: 'Unable to process authentication request due to an internal error.',
+      });
+    }
+
+    // 3e. Handle trusted BusinessError instances via explicit allowlist mapping ONLY
+    if (safeInstanceOf(err, BusinessError)) {
+      const bizCode = safeGetProp(err, 'code');
+      const statusMap = {
+        [BUSINESS_ERROR_CODES.VALIDATION_ERROR]: 400,
+        [BUSINESS_ERROR_CODES.UNAUTHENTICATED]: 401,
+        [BUSINESS_ERROR_CODES.FORBIDDEN]: 403,
+        [BUSINESS_ERROR_CODES.SELF_APPROVAL_FORBIDDEN]: 403,
+        [BUSINESS_ERROR_CODES.NOT_FOUND]: 404,
+        [BUSINESS_ERROR_CODES.CONFLICT]: 409,
+        [BUSINESS_ERROR_CODES.INVALID_STATE_TRANSITION]: 409,
+        [BUSINESS_ERROR_CODES.WORKSPACE_AUTH_NOT_CONFIGURED]: 503,
+        [BUSINESS_ERROR_CODES.INTERNAL_SERVER_ERROR]: 500,
+      };
+      const status = statusMap[bizCode] || 500;
+      const safeCode = statusMap[bizCode] ? bizCode : 'INTERNAL_SERVER_ERROR';
+      const rawMessage = safeGetProp(err, 'message');
+      const safeMessage =
+        typeof rawMessage === 'string' && rawMessage.length > 0 && status < 500
+          ? rawMessage
+          : status === 503
+            ? 'Workspace authorization service is not connected.'
+            : 'Unable to complete request due to an internal error.';
+
+      return res.status(status).json({
+        success: false,
+        code: safeCode,
+        message: safeMessage,
       });
     }
 
