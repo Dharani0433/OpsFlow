@@ -232,7 +232,7 @@ export function isValidRegistrationEmail(normalizedEmail) {
 /**
  * Helper building a required string field validator with differentiated missing vs type errors.
  */
-function requiredStringField(requiredMessage, typeMessage) {
+export function requiredStringField(requiredMessage, typeMessage) {
   return z.string({
     error: (issue) => (issue.input === undefined ? requiredMessage : typeMessage),
   });
@@ -290,7 +290,7 @@ const fullNameSchema = requiredStringField(
   })
   .transform((val) => val.trim());
 
-const emailSchema = requiredStringField(
+export const emailSchema = requiredStringField(
   REGISTRATION_VALIDATION_MESSAGES.emailRequired,
   REGISTRATION_VALIDATION_MESSAGES.emailType
 )
@@ -372,21 +372,34 @@ const registrationObjectSchema = z
   });
 
 /**
+ * Wraps a strict object schema with root plain-object and dangerous-own-keys checks.
+ *
+ * @param {import('zod').ZodTypeAny} objectSchema
+ * @param {string} rootPlainObjectMessage
+ */
+export function wrapStrictPlainObjectSchema(objectSchema, rootPlainObjectMessage) {
+  return z
+    .custom((val) => isPlainObject(val), {
+      error: rootPlainObjectMessage,
+    })
+    .superRefine((val, ctx) => {
+      if (hasDangerousOwnKeys(val)) {
+        ctx.addIssue({
+          code: 'unrecognized_keys',
+          keys: [],
+          message: 'Unexpected fields are not allowed.',
+        });
+      }
+    })
+    .pipe(objectSchema);
+}
+
+/**
  * Authoritative Zod schema for OpsFlow organization registration.
  * Rejects non-plain objects, explicit own special JSON keys (__proto__, constructor, prototype),
  * and unexpected fields before validating/normalizing fields.
  */
-export const registrationSchema = z
-  .custom((val) => isPlainObject(val), {
-    error: REGISTRATION_VALIDATION_MESSAGES.rootPlainObject,
-  })
-  .superRefine((val, ctx) => {
-    if (hasDangerousOwnKeys(val)) {
-      ctx.addIssue({
-        code: 'unrecognized_keys',
-        keys: [],
-        message: 'Unexpected fields are not allowed.',
-      });
-    }
-  })
-  .pipe(registrationObjectSchema);
+export const registrationSchema = wrapStrictPlainObjectSchema(
+  registrationObjectSchema,
+  REGISTRATION_VALIDATION_MESSAGES.rootPlainObject
+);

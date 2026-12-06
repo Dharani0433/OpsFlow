@@ -6,7 +6,13 @@ import healthRoutes from './routes/health.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { createScopedBodyParser, errorHandler } from './middleware/errorHandler.js';
-import { createRegistrationRateLimiter } from './middleware/rateLimiter.js';
+import {
+  createRegistrationRateLimiter,
+  createVerifyEmailRateLimiter,
+  createResendVerificationRateLimiter,
+  createLoginRateLimiter,
+  createLogoutRateLimiter,
+} from './middleware/rateLimiter.js';
 import { requireJsonContentType } from './middleware/validateRequest.js';
 
 /**
@@ -35,7 +41,25 @@ export function createApp(options = {}) {
 
   const registrationRateLimiter =
     options.registrationRateLimiter || createRegistrationRateLimiter();
+  const verifyEmailRateLimiter =
+    options.verifyEmailRateLimiter || createVerifyEmailRateLimiter();
+  const resendVerificationRateLimiter =
+    options.resendVerificationRateLimiter || createResendVerificationRateLimiter();
+  const loginRateLimiter = options.loginRateLimiter || createLoginRateLimiter();
+  const logoutRateLimiter = options.logoutRateLimiter || createLogoutRateLimiter();
+
   app.locals.registrationRateLimiter = registrationRateLimiter;
+  app.locals.verifyEmailRateLimiter = verifyEmailRateLimiter;
+  app.locals.resendVerificationRateLimiter = resendVerificationRateLimiter;
+  app.locals.loginRateLimiter = loginRateLimiter;
+  app.locals.logoutRateLimiter = logoutRateLimiter;
+  app.locals.shutdownRateLimiters = () => {
+    registrationRateLimiter?.shutdown?.();
+    verifyEmailRateLimiter?.shutdown?.();
+    resendVerificationRateLimiter?.shutdown?.();
+    loginRateLimiter?.shutdown?.();
+    logoutRateLimiter?.shutdown?.();
+  };
 
   // 1. Helmet security headers
   app.use(helmet());
@@ -56,13 +80,17 @@ export function createApp(options = {}) {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-CSRF-Token'],
     })
   );
 
-  // 3. Registration-only pre-parser guards (rate limit -> JSON content-type)
-  // Matches the exact route variants accepted by authRouter POST /register
+  // 3. Auth pre-parser guards (rate limit -> JSON content-type)
+  // Matches the exact route variants accepted by authRouter
   app.post('/api/auth/register', registrationRateLimiter, requireJsonContentType());
+  app.post('/api/auth/verify-email', verifyEmailRateLimiter, requireJsonContentType());
+  app.post('/api/auth/resend-verification', resendVerificationRateLimiter, requireJsonContentType());
+  app.post('/api/auth/login', loginRateLimiter, requireJsonContentType());
+  app.post('/api/auth/logout', logoutRateLimiter);
 
   // 4. Scoped JSON body parser with strict 100kb size limit
   app.use(createScopedBodyParser(express.json({ limit: '100kb' }), 'json'));

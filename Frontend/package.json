@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/utils/authValidation.test.js"
+    "test": "node --test src/utils/authValidation.test.js src/services/apiClient.test.js"
   },
   "dependencies": {
     "react": "^19.0.0",

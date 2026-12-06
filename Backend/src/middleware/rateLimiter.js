@@ -2,6 +2,10 @@ import { rateLimit, MemoryStore, ipKeyGenerator } from 'express-rate-limit';
 import {
   RATE_LIMIT_ERROR_RESPONSE,
   REGISTRATION_RATE_LIMIT,
+  VERIFY_EMAIL_RATE_LIMIT,
+  RESEND_VERIFICATION_RATE_LIMIT,
+  LOGIN_RATE_LIMIT,
+  LOGOUT_RATE_LIMIT,
 } from '../config/rateLimit.config.js';
 
 const MAX_SET_INTERVAL_MS = 2 ** 31 - 1;
@@ -408,4 +412,40 @@ export function createRateLimiter(policy, options = {}) {
  */
 export function createRegistrationRateLimiter(options = {}) {
   return createRateLimiter(REGISTRATION_RATE_LIMIT, options);
+}
+
+/**
+ * Factory creating the email verification endpoint rate limiter.
+ *
+ * @param {Object} [options]
+ */
+export function createVerifyEmailRateLimiter(options = {}) {
+  return createRateLimiter(VERIFY_EMAIL_RATE_LIMIT, options);
+}
+
+/**
+ * Factory creating the resend verification endpoint rate limiter.
+ *
+ * @param {Object} [options]
+ */
+export function createResendVerificationRateLimiter(options = {}) {
+  return createRateLimiter(RESEND_VERIFICATION_RATE_LIMIT, options);
+}
+
+/**
+ * Factory creating the login endpoint rate limiter.
+ *
+ * @param {Object} [options]
+ */
+export function createLoginRateLimiter(options = {}) {
+  return createRateLimiter(LOGIN_RATE_LIMIT, options);
+}
+
+/**
+ * Factory creating the logout endpoint rate limiter.
+ *
+ * @param {Object} [options]
+ */
+export function createLogoutRateLimiter(options = {}) {
+  return createRateLimiter(LOGOUT_RATE_LIMIT, options);
 }

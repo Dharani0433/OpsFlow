@@ -503,5 +503,17 @@ describe('OpsFlow Authentication Validation Suite', () => {
       assert.strictEqual(validateSafeRedirect('/login?from=%2Fverify-email'), '/login?from=%2Fverify-email');
       assert.strictEqual(validateSafeRedirect(12345), '/login');
     });
+
+    test('Unicode code-point boundaries match backend alignment for passwords and full names', () => {
+      const emoji128 = '🔐'.repeat(128);
+      assert.strictEqual(emoji128.length, 256);
+      assert.strictEqual(validateNewPassword(emoji128), null);
+      assert.strictEqual(
+        validateNewPassword('🔐'.repeat(129)),
+        `Password cannot exceed ${PASSWORD_MAX_LENGTH} characters`
+      );
+      assert.strictEqual(validateFullName('A'.repeat(100)), null);
+      assert.strictEqual(validateFullName('A'.repeat(101)), 'Full name cannot exceed 100 characters');
+    });
   });
 });

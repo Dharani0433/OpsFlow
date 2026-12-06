@@ -17,6 +17,7 @@ import {
   SlugError,
   SLUG_ERROR_CODES,
 } from '../utils/slug.js';
+import { sendVerificationForUser as defaultSendVerificationForUser } from './verification.service.js';
 
 /**
  * Centralized registration service policy constants (Milestones B4.6 & B4.7).
@@ -200,6 +201,12 @@ export function createRegistrationService(dependencies = {}) {
   const generateSlugCandidateFn =
     dependencies.generateSlugCandidateFn || defaultGenerateSlugCandidate;
   const isValidSlugFn = dependencies.isValidSlugFn || defaultIsValidSlug;
+  const sendVerificationForUserFn =
+    dependencies.sendVerificationForUserFn !== undefined
+      ? dependencies.sendVerificationForUserFn
+      : dependencies.prismaClient
+        ? null
+        : defaultSendVerificationForUser;
 
   let maxSlugAttempts = REGISTRATION_LIMITS.maxSlugAttempts;
   if (dependencies.maxSlugAttempts !== undefined) {
@@ -382,6 +389,19 @@ export function createRegistrationService(dependencies = {}) {
             nextAction: REGISTRATION_NEXT_ACTIONS.VERIFY_EMAIL,
           };
         });
+
+        if (sendVerificationForUserFn) {
+          try {
+            const dispatchOutcome = await sendVerificationForUserFn({ userId: result.user.id });
+            if (dispatchOutcome && dispatchOutcome.delivered === false) {
+              return { ...result, verificationEmailSent: false };
+            }
+          } catch (_verificationErr) {
+            // Committed User/Organization/Membership must never roll back or fail
+            // if email dispatch fails transiently; report honest non-delivery flag instead.
+            return { ...result, verificationEmailSent: false };
+          }
+        }
 
         return result;
       } catch (err) {

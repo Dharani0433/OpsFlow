@@ -107,6 +107,16 @@ export function createRegistrationController(dependencies = {}) {
       const rawResult = await registerOrganizationFn(req.validatedBody);
       const projectedData = projectRegistrationResponse(rawResult);
 
+      if (rawResult.verificationEmailSent === false) {
+        return res.status(201).json({
+          success: true,
+          message:
+            'Registration completed, but the verification email could not be sent right now. Please request a new verification email.',
+          data: projectedData,
+          verificationEmailSent: false,
+        });
+      }
+
       return res.status(201).json({
         success: true,
         message: 'Registration successful.',
