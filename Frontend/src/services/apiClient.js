@@ -70,6 +70,17 @@ export class ApiError extends Error {
  *
  * @param {Object} [options]
  */
+function buildQueryString(params = {}) {
+  const qs = new URLSearchParams();
+  for (const [key, val] of Object.entries(params || {})) {
+    if (val !== undefined && val !== null && val !== '') {
+      qs.set(key, String(val));
+    }
+  }
+  const encoded = qs.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
 export function createApiClient(options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const getCookieSource =
@@ -80,7 +91,10 @@ export function createApiClient(options = {}) {
       ? options.baseUrl.replace(/\/+$/, '')
       : getApiBaseUrl();
 
-  async function request(path, { method = 'GET', body, headers = {}, signal } = {}) {
+  async function request(
+    path,
+    { method = 'GET', body, headers = {}, organizationId, signal } = {}
+  ) {
     if (typeof fetchImpl !== 'function') {
       throw new ApiError({
         status: 0,
@@ -95,6 +109,10 @@ export function createApiClient(options = {}) {
       Accept: 'application/json',
       ...headers,
     };
+
+    if (typeof organizationId === 'string' && organizationId.trim().length > 0) {
+      requestHeaders['X-Organization-Id'] = organizationId.trim();
+    }
 
     if (body !== undefined) {
       requestHeaders['Content-Type'] = 'application/json';
@@ -170,6 +188,105 @@ export function createApiClient(options = {}) {
     },
     logout() {
       return request('/api/auth/logout', { method: 'POST', body: {} });
+    },
+    projects: {
+      list(organizationId, params = {}) {
+        return request(`/api/projects${buildQueryString(params)}`, { method: 'GET', organizationId });
+      },
+      eligibleMembers(organizationId) {
+        return request('/api/projects/eligible-members', { method: 'GET', organizationId });
+      },
+      create(organizationId, payload) {
+        return request('/api/projects', { method: 'POST', body: payload, organizationId });
+      },
+      get(organizationId, projectId) {
+        return request(`/api/projects/${encodeURIComponent(projectId)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      update(organizationId, projectId, payload) {
+        return request(`/api/projects/${encodeURIComponent(projectId)}`, {
+          method: 'PATCH',
+          body: payload,
+          organizationId,
+        });
+      },
+      archive(organizationId, projectId) {
+        return request(`/api/projects/${encodeURIComponent(projectId)}/archive`, {
+          method: 'POST',
+          body: {},
+          organizationId,
+        });
+      },
+      assignMember(organizationId, projectId, payload) {
+        return request(`/api/projects/${encodeURIComponent(projectId)}/members`, {
+          method: 'POST',
+          body: payload,
+          organizationId,
+        });
+      },
+      removeMember(organizationId, projectId, membershipId) {
+        return request(
+          `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(membershipId)}`,
+          { method: 'DELETE', body: {}, organizationId }
+        );
+      },
+    },
+    tasks: {
+      listWorkspace(organizationId, params = {}) {
+        return request(`/api/tasks${buildQueryString(params)}`, { method: 'GET', organizationId });
+      },
+      listByProject(organizationId, projectId, params = {}) {
+        return request(
+          `/api/projects/${encodeURIComponent(projectId)}/tasks${buildQueryString(params)}`,
+          { method: 'GET', organizationId }
+        );
+      },
+      create(organizationId, projectId, payload) {
+        return request(`/api/projects/${encodeURIComponent(projectId)}/tasks`, {
+          method: 'POST',
+          body: payload,
+          organizationId,
+        });
+      },
+      get(organizationId, taskId) {
+        return request(`/api/tasks/${encodeURIComponent(taskId)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      update(organizationId, taskId, payload) {
+        return request(`/api/tasks/${encodeURIComponent(taskId)}`, {
+          method: 'PATCH',
+          body: payload,
+          organizationId,
+        });
+      },
+      transition(organizationId, taskId, payload) {
+        return request(`/api/tasks/${encodeURIComponent(taskId)}/transition`, {
+          method: 'POST',
+          body: payload,
+          organizationId,
+        });
+      },
+      addComment(organizationId, taskId, body) {
+        return request(`/api/tasks/${encodeURIComponent(taskId)}/comments`, {
+          method: 'POST',
+          body: { body },
+          organizationId,
+        });
+      },
+    },
+    dashboard: {
+      getOverview(organizationId) {
+        return request('/api/dashboards/overview', { method: 'GET', organizationId });
+      },
+    },
+    analytics: {
+      get(organizationId, params = {}) {
+        return request(`/api/analytics${buildQueryString(params)}`, { method: 'GET', organizationId });
+      },
     },
   };
 }

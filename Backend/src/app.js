@@ -4,6 +4,7 @@ import cors from 'cors';
 import { env } from './config/env.js';
 import healthRoutes from './routes/health.routes.js';
 import authRoutes from './routes/auth.routes.js';
+import { createBusinessRouter } from './routes/business.routes.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { createScopedBodyParser, errorHandler } from './middleware/errorHandler.js';
 import {
@@ -80,7 +81,13 @@ export function createApp(options = {}) {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-CSRF-Token'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Requested-With',
+        'X-CSRF-Token',
+        'X-Organization-Id',
+      ],
     })
   );
 
@@ -103,6 +110,15 @@ export function createApp(options = {}) {
   // 6. API Routes
   app.use('/api', healthRoutes);
   app.use('/api/auth', options.authRouter || authRoutes);
+  app.use(
+    '/api',
+    options.businessRouter ||
+      createBusinessRouter({
+        getAuthenticatedSessionFn: options.getAuthenticatedSessionFn,
+        resolveMembershipFn: options.resolveMembershipFn,
+        csrfProtectionMiddleware: options.csrfProtectionMiddleware,
+      })
+  );
 
   // 7. 404 Catch-All Handler
   app.use(notFoundHandler);

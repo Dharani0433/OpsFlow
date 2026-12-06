@@ -9,6 +9,14 @@ import { verifyPrismaClientIdentity } from './testDatabase.js';
  * Tracked per-process to ensure concurrent test processes cannot interfere with each other's records.
  */
 const trackedRecords = {
+  activityLogs: new Set(),
+  notifications: new Set(),
+  incidents: new Set(),
+  issues: new Set(),
+  taskComments: new Set(),
+  tasks: new Set(),
+  projectMemberships: new Set(),
+  projects: new Set(),
   invitations: new Set(),
   authTokens: new Set(),
   sessions: new Set(),
@@ -41,6 +49,14 @@ export function untrackRecord(type, id) {
  */
 export function getTrackedRecords() {
   return {
+    activityLogs: Array.from(trackedRecords.activityLogs),
+    notifications: Array.from(trackedRecords.notifications),
+    incidents: Array.from(trackedRecords.incidents),
+    issues: Array.from(trackedRecords.issues),
+    taskComments: Array.from(trackedRecords.taskComments),
+    tasks: Array.from(trackedRecords.tasks),
+    projectMemberships: Array.from(trackedRecords.projectMemberships),
+    projects: Array.from(trackedRecords.projects),
     invitations: Array.from(trackedRecords.invitations),
     authTokens: Array.from(trackedRecords.authTokens),
     sessions: Array.from(trackedRecords.sessions),
@@ -100,9 +116,7 @@ export async function assertSafetyBeforeCleanup(prisma) {
  * before test execution begins.
  * If unexpected existing records are detected, aborts immediately WITHOUT deleting any data.
  */
-export async function verifyNoUnexpectedPreExistingRecords(prisma) {
-  await assertSafetyBeforeCleanup(prisma);
-
+async function collectTableCounts(prisma) {
   const counts = {
     invitations: await prisma.invitation.count(),
     authTokens: await prisma.authToken.count(),
@@ -111,6 +125,23 @@ export async function verifyNoUnexpectedPreExistingRecords(prisma) {
     organizations: await prisma.organization.count(),
     users: await prisma.user.count(),
   };
+
+  if (typeof prisma.activityLog?.count === 'function') counts.activityLogs = await prisma.activityLog.count();
+  if (typeof prisma.notification?.count === 'function') counts.notifications = await prisma.notification.count();
+  if (typeof prisma.incident?.count === 'function') counts.incidents = await prisma.incident.count();
+  if (typeof prisma.issue?.count === 'function') counts.issues = await prisma.issue.count();
+  if (typeof prisma.taskComment?.count === 'function') counts.taskComments = await prisma.taskComment.count();
+  if (typeof prisma.task?.count === 'function') counts.tasks = await prisma.task.count();
+  if (typeof prisma.projectMembership?.count === 'function') counts.projectMemberships = await prisma.projectMembership.count();
+  if (typeof prisma.project?.count === 'function') counts.projects = await prisma.project.count();
+
+  return counts;
+}
+
+export async function verifyNoUnexpectedPreExistingRecords(prisma) {
+  await assertSafetyBeforeCleanup(prisma);
+
+  const counts = await collectTableCounts(prisma);
 
   const nonZero = Object.entries(counts).filter(([, count]) => count > 0);
 
@@ -141,6 +172,29 @@ export async function cleanTrackedRecords(prisma) {
   await assertSafetyBeforeCleanup(prisma);
 
   const errors = [];
+
+  const businessOrderedSteps = [
+    ['activityLogs', prisma.activityLog],
+    ['notifications', prisma.notification],
+    ['incidents', prisma.incident],
+    ['issues', prisma.issue],
+    ['taskComments', prisma.taskComment],
+    ['tasks', prisma.task],
+    ['projectMemberships', prisma.projectMembership],
+    ['projects', prisma.project],
+  ];
+
+  for (const [key, delegate] of businessOrderedSteps) {
+    if (trackedRecords[key].size > 0 && delegate && typeof delegate.deleteMany === 'function') {
+      const ids = Array.from(trackedRecords[key]);
+      try {
+        await delegate.deleteMany({ where: { id: { in: ids } } });
+        trackedRecords[key].clear();
+      } catch (err) {
+        errors.push(`Failed to delete tracked ${key} [${ids.join(', ')}]: ${err.message}`);
+      }
+    }
+  }
 
   // 1. Invitations
   if (trackedRecords.invitations.size > 0) {
@@ -222,14 +276,7 @@ export async function cleanTrackedRecords(prisma) {
 export async function verifyAllTablesEmpty(prisma) {
   await assertSafetyBeforeCleanup(prisma);
 
-  const counts = {
-    invitations: await prisma.invitation.count(),
-    authTokens: await prisma.authToken.count(),
-    sessions: await prisma.session.count(),
-    memberships: await prisma.membership.count(),
-    organizations: await prisma.organization.count(),
-    users: await prisma.user.count(),
-  };
+  const counts = await collectTableCounts(prisma);
 
   const nonZero = Object.entries(counts).filter(([, count]) => count > 0);
 
