@@ -12,6 +12,12 @@ import {
 } from '../validators/verification.validator.js';
 import { loginSchema, LOGIN_VALIDATION_POLICY } from '../validators/auth.validator.js';
 import {
+  forgotPasswordSchema,
+  FORGOT_PASSWORD_VALIDATION_POLICY,
+  resetPasswordSchema,
+  RESET_PASSWORD_VALIDATION_POLICY,
+} from '../validators/passwordRecovery.validator.js';
+import {
   authenticateSession as defaultAuthenticateSession,
   createAuthenticateSessionMiddleware,
   requireTrustedOrigin as defaultRequireTrustedOrigin,
@@ -32,6 +38,11 @@ import {
   logoutController as defaultLogoutController,
   createAuthControllers,
 } from '../controllers/auth.controller.js';
+import {
+  forgotPasswordController as defaultForgotPasswordController,
+  resetPasswordController as defaultResetPasswordController,
+  createPasswordRecoveryControllers,
+} from '../controllers/passwordRecovery.controller.js';
 
 /**
  * Factory creating the authentication Express router.
@@ -84,6 +95,22 @@ export function createAuthRouter(dependencies = {}) {
     ? authControllers.logoutController
     : defaultLogoutController;
 
+  const hasRecoveryOverrides =
+    dependencies.requestPasswordResetFn || dependencies.resetPasswordFn;
+  const recoveryControllers = hasRecoveryOverrides
+    ? createPasswordRecoveryControllers({
+        requestPasswordResetFn: dependencies.requestPasswordResetFn,
+        resetPasswordFn: dependencies.resetPasswordFn,
+      })
+    : null;
+
+  const forgotPasswordHandler = recoveryControllers
+    ? recoveryControllers.forgotPasswordController
+    : defaultForgotPasswordController;
+  const resetPasswordHandler = recoveryControllers
+    ? recoveryControllers.resetPasswordController
+    : defaultResetPasswordController;
+
   const authenticateMiddleware = dependencies.getAuthenticatedSessionFn
     ? createAuthenticateSessionMiddleware({
         getAuthenticatedSessionFn: dependencies.getAuthenticatedSessionFn,
@@ -119,6 +146,20 @@ export function createAuthRouter(dependencies = {}) {
     originMiddleware,
     validateRequest(loginSchema, LOGIN_VALIDATION_POLICY),
     loginHandler
+  );
+
+  router.post(
+    '/forgot-password',
+    originMiddleware,
+    validateRequest(forgotPasswordSchema, FORGOT_PASSWORD_VALIDATION_POLICY),
+    forgotPasswordHandler
+  );
+
+  router.post(
+    '/reset-password',
+    originMiddleware,
+    validateRequest(resetPasswordSchema, RESET_PASSWORD_VALIDATION_POLICY),
+    resetPasswordHandler
   );
 
   router.get('/me', authenticateMiddleware, getMeHandler);

@@ -41,52 +41,506 @@ export default function DashboardPage() {
 
   const isOwnerOrPm =
     role === WORKSPACE_ROLES.OWNER || role === WORKSPACE_ROLES.PROJECT_MANAGER;
+  const isTeamLead = role === WORKSPACE_ROLES.TEAM_LEAD;
+  const isDeveloper = role === WORKSPACE_ROLES.DEVELOPER;
 
   const loadDashboard = useCallback(async () => {
-    if (!organizationId || !isOwnerOrPm) {
+    if (!organizationId || !role) {
       setLoading(false);
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const res = await authApi.dashboard.getOverview(organizationId);
+      let res = null;
+      if (isOwnerOrPm) {
+        res = await authApi.dashboard.getOverview(organizationId);
+      } else if (isTeamLead) {
+        res = await authApi.dashboard.getTeamLead(organizationId);
+      } else if (isDeveloper) {
+        res = await authApi.dashboard.getDeveloper(organizationId);
+      }
       setData(res?.data || null);
     } catch (err) {
       setError(err?.message || 'Unable to load dashboard metrics.');
     } finally {
       setLoading(false);
     }
-  }, [organizationId, isOwnerOrPm]);
+  }, [organizationId, role, isOwnerOrPm, isTeamLead, isDeveloper]);
 
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
 
-  if (!isOwnerOrPm) {
+  if (!isOwnerOrPm && !isTeamLead && !isDeveloper) {
     return (
       <AppShell breadcrumbs={[{ label: 'Dashboard' }]}>
         <EmptyState
           icon="workspaces"
-          title="Role Dashboard Assigned to Developer B"
-          description="Your Team Lead / Developer workspace dashboard will appear here once connected. You can manage authorized projects and tasks directly from the navigation menu."
+          title="Workspace Dashboard Unavailable"
+          description="Select an active workspace membership to load role-scoped metrics."
           action={
-            <div className="flex flex-wrap justify-center gap-3">
-              <Link
-                to="/projects"
-                className="px-4 py-2 rounded-lg bg-[#4F46E5] text-white text-sm font-semibold hover:bg-indigo-700"
-              >
-                View Projects
-              </Link>
-              <Link
-                to="/tasks"
-                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50"
-              >
-                Open Tasks
-              </Link>
-            </div>
+            <Link
+              to="/select-workspace"
+              className="px-4 py-2 rounded-lg bg-[#4F46E5] text-white text-sm font-semibold hover:bg-indigo-700"
+            >
+              Switch Workspace
+            </Link>
           }
         />
+      </AppShell>
+    );
+  }
+
+  if (isTeamLead) {
+    return (
+      <AppShell breadcrumbs={[{ label: 'Dashboard' }]}>
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+                Team Lead Command Center
+              </h1>
+              <p className="text-sm text-slate-500 mt-0.5">
+                Live delivery, squad workload, bugs, and incidents across your assigned projects.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/tasks"
+                className="px-3.5 py-2 rounded-lg bg-[#4F46E5] text-white text-xs sm:text-sm font-semibold hover:bg-indigo-700"
+              >
+                Task Board
+              </Link>
+              <Link
+                to="/issues"
+                className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50"
+              >
+                Issues
+              </Link>
+              <Link
+                to="/incidents"
+                className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50"
+              >
+                Incidents
+              </Link>
+            </div>
+          </div>
+
+          {loading ? (
+            <LoadingState message="Calculating squad delivery metrics..." />
+          ) : error ? (
+            <ErrorState message={error} onRetry={loadDashboard} />
+          ) : !data ? (
+            <EmptyState title="No dashboard data" description="Unable to retrieve Team Lead metrics." />
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard
+                  label="Assigned Projects"
+                  value={data.summary.assignedProjects}
+                  subtitle={`${data.summary.totalTasks} scoped tasks`}
+                  icon="folder"
+                  accent="indigo"
+                />
+                <StatCard
+                  label="Task Completion"
+                  value={`${data.summary.taskCompletionRate}%`}
+                  subtitle={`${data.summary.completedTasks} of ${data.summary.totalTasks} done`}
+                  icon="task_alt"
+                  accent="emerald"
+                />
+                <StatCard
+                  label="In Review / Overdue"
+                  value={`${data.summary.inReviewTasks} / ${data.summary.overdueTasks}`}
+                  subtitle="Tasks awaiting review or past due"
+                  icon="schedule"
+                  accent={data.summary.overdueTasks > 0 ? 'rose' : 'amber'}
+                />
+                <StatCard
+                  label="Open Issues & Incidents"
+                  value={data.summary.openIssues + data.summary.activeIncidents}
+                  subtitle={`${data.summary.openIssues} issues · ${data.summary.activeIncidents} active incidents`}
+                  icon="warning"
+                  accent="amber"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <SectionCard title="Task Status Breakdown" subtitle="Assigned project workflow distribution">
+                  {data.summary.totalTasks === 0 ? (
+                    <EmptyState
+                      icon="bar_chart"
+                      title="No tasks across assigned projects"
+                      description="Task breakdown appears once tasks are created in your assigned projects."
+                    />
+                  ) : (
+                    <div className="h-56 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={data.taskDistribution || []}>
+                          <XAxis dataKey="status" tick={{ fontSize: 11 }} />
+                          <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                          <Tooltip />
+                          <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                            {(data.taskDistribution || []).map((entry) => (
+                              <Cell key={entry.status} fill={TASK_BAR_COLORS[entry.status] || '#4F46E5'} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </SectionCard>
+
+                <SectionCard title="Assigned Projects" subtitle="Progress across squads you lead">
+                  {data.assignedProjects?.length === 0 ? (
+                    <EmptyState
+                      icon="folder_off"
+                      title="No assigned projects"
+                      description="Projects assigned to your membership will appear here."
+                    />
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      {data.assignedProjects.map((project) => (
+                        <div key={project.id} className="p-3 rounded-lg border border-slate-200 bg-slate-50/50">
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <Link
+                              to={`/projects/${project.id}`}
+                              className="text-sm font-semibold text-slate-900 hover:text-[#4F46E5]"
+                            >
+                              {project.code} — {project.name}
+                            </Link>
+                            <ProjectStatusBadge status={project.status} />
+                          </div>
+                          <ProgressBar percent={project.progressPercent} />
+                          <div className="flex items-center justify-between text-xs text-slate-500 mt-1.5">
+                            <span>
+                              {project.completedTasks}/{project.totalTasks} tasks complete
+                            </span>
+                            {project.overdueTasks > 0 && (
+                              <span className="text-rose-600 font-semibold">
+                                {project.overdueTasks} overdue
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SectionCard>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <SectionCard title="Team Workload" subtitle="Active and overdue tasks per assigned teammate">
+                  {data.teamWorkload?.length === 0 ? (
+                    <EmptyState
+                      icon="group"
+                      title="No assigned task load"
+                      description="Assign project tasks to team members to track capacity."
+                    />
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                            <th className="py-2 pr-3">Member</th>
+                            <th className="py-2 px-2">Active</th>
+                            <th className="py-2 px-2">In Review</th>
+                            <th className="py-2 px-2">Done</th>
+                            <th className="py-2 pl-2">Overdue</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {data.teamWorkload.map((member) => (
+                            <tr key={member.membershipId}>
+                              <td className="py-2.5 pr-3 font-medium text-slate-900">
+                                {member.fullName}
+                              </td>
+                              <td className="py-2.5 px-2 text-slate-700">{member.activeTasks}</td>
+                              <td className="py-2.5 px-2 text-indigo-700">{member.inReviewTasks}</td>
+                              <td className="py-2.5 px-2 text-emerald-700">{member.completedTasks}</td>
+                              <td className="py-2.5 pl-2 text-rose-600 font-semibold">
+                                {member.overdueTasks}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </SectionCard>
+
+                <SectionCard title="Open Issues & Incidents" subtitle="Items requiring triage or mitigation">
+                  {data.openIssues?.length === 0 && data.relevantIncidents?.length === 0 ? (
+                    <EmptyState
+                      icon="verified"
+                      title="No active escalations"
+                      description="No open issues or active incidents are currently attached to your projects."
+                    />
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      {(data.relevantIncidents || []).slice(0, 4).map((inc) => (
+                        <div
+                          key={inc.id}
+                          className="p-2.5 rounded-lg border border-rose-200 bg-rose-50/40 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <Link to="/incidents" className="text-sm font-semibold text-slate-900 hover:text-[#4F46E5]">
+                              [Incident] {inc.title}
+                            </Link>
+                            <p className="text-xs text-slate-500">
+                              {inc.project?.code || 'Org'} · {inc.status} · Commander:{' '}
+                              {inc.commanderName || 'Unassigned'}
+                            </p>
+                          </div>
+                          <PriorityBadge priority={inc.priority} />
+                        </div>
+                      ))}
+                      {(data.openIssues || []).slice(0, 5).map((issue) => (
+                        <div
+                          key={issue.id}
+                          className="p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <Link to="/issues" className="text-sm font-medium text-slate-900 hover:text-[#4F46E5]">
+                              {issue.title}
+                            </Link>
+                            <p className="text-xs text-slate-500">
+                              {issue.project?.code || 'Workspace'} · {issue.status} ·{' '}
+                              {issue.assigneeName || 'Unassigned'}
+                            </p>
+                          </div>
+                          <PriorityBadge priority={issue.priority} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SectionCard>
+              </div>
+
+              <SectionCard title="Recent Squad Activity" subtitle="Latest events across your assigned projects">
+                {data.recentActivity?.length === 0 ? (
+                  <EmptyState
+                    icon="history"
+                    title="No recent activity"
+                    description="Activity events will appear as project tasks, issues, and incidents are updated."
+                  />
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {data.recentActivity.slice(0, 8).map((item) => (
+                      <li key={item.id} className="py-2.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm text-slate-800">{item.summary}</p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {item.actor?.fullName || 'System'}
+                            {item.project ? ` · ${item.project.code}` : ''}
+                          </p>
+                        </div>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {new Date(item.createdAt).toLocaleDateString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </SectionCard>
+            </>
+          )}
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (isDeveloper) {
+    return (
+      <AppShell breadcrumbs={[{ label: 'Dashboard' }]}>
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Developer Workbench</h1>
+              <p className="text-sm text-slate-500 mt-0.5">
+                Your assigned tasks, assigned bugs, unread alerts, and authorized projects.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/tasks"
+                className="px-3.5 py-2 rounded-lg bg-[#4F46E5] text-white text-xs sm:text-sm font-semibold hover:bg-indigo-700"
+              >
+                My Tasks
+              </Link>
+              <Link
+                to="/issues"
+                className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50"
+              >
+                Report Issue
+              </Link>
+              <Link
+                to="/notifications"
+                className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50"
+              >
+                Notifications
+              </Link>
+            </div>
+          </div>
+
+          {loading ? (
+            <LoadingState message="Loading your assignments..." />
+          ) : error ? (
+            <ErrorState message={error} onRetry={loadDashboard} />
+          ) : !data ? (
+            <EmptyState title="No dashboard data" description="Unable to retrieve Developer workbench data." />
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard
+                  label="Assigned Tasks"
+                  value={data.summary.assignedTasksCount}
+                  subtitle={`${data.summary.inProgressTasks} in progress · ${data.summary.inReviewTasks} in review`}
+                  icon="checklist"
+                  accent="indigo"
+                />
+                <StatCard
+                  label="Completed / Overdue"
+                  value={`${data.summary.completedTasks} / ${data.summary.overdueTasks}`}
+                  subtitle={`${data.summary.todoTasks} still in To Do`}
+                  icon="task_alt"
+                  accent={data.summary.overdueTasks > 0 ? 'rose' : 'emerald'}
+                />
+                <StatCard
+                  label="Open Assigned Issues"
+                  value={data.summary.openAssignedIssues}
+                  subtitle="Bugs assigned to or reported by you"
+                  icon="bug_report"
+                  accent="amber"
+                />
+                <StatCard
+                  label="Unread Alerts"
+                  value={data.summary.unreadNotifications}
+                  subtitle={`Across ${data.summary.assignedProjects} assigned projects`}
+                  icon="notifications"
+                  accent="indigo"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <SectionCard title="My Assigned Tasks" subtitle="Prioritized queue across your projects">
+                  {data.assignedTasks?.length === 0 ? (
+                    <EmptyState
+                      icon="check_circle"
+                      title="No tasks assigned"
+                      description="You currently have no tasks assigned in this workspace."
+                    />
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {data.assignedTasks.slice(0, 8).map((task) => (
+                        <div key={task.id} className="py-2.5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <Link
+                              to={`/tasks/${task.id}`}
+                              className="text-sm font-medium text-slate-900 hover:text-[#4F46E5]"
+                            >
+                              {task.title}
+                            </Link>
+                            <p className="text-xs text-slate-500">
+                              {task.project?.code}
+                              {task.dueDate ? ` · Due ${new Date(task.dueDate).toLocaleDateString()}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <PriorityBadge priority={task.priority} />
+                            <TaskStatusBadge status={task.status} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SectionCard>
+
+                <SectionCard title="My Issues & Recent Notifications" subtitle="Assigned issues and recent workspace alerts">
+                  {data.assignedIssues?.length === 0 && data.notifications?.length === 0 ? (
+                    <EmptyState
+                      icon="notifications_none"
+                      title="Inbox clear"
+                      description="No assigned issues or recent notifications."
+                    />
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      {(data.notifications || []).slice(0, 4).map((note) => (
+                        <div
+                          key={note.id}
+                          className={`p-2.5 rounded-lg border ${
+                            !note.readAt
+                              ? 'border-indigo-200 bg-indigo-50/40'
+                              : 'border-slate-200 bg-slate-50/40'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-xs font-semibold ${
+                                !note.readAt ? 'text-indigo-700' : 'text-slate-700'
+                              }`}
+                            >
+                              {!note.readAt ? '● ' : ''}
+                              {note.title}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              {new Date(note.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 mt-0.5">{note.message}</p>
+                        </div>
+                      ))}
+                      {(data.assignedIssues || []).slice(0, 4).map((issue) => (
+                        <div
+                          key={issue.id}
+                          className="p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <Link to="/issues" className="text-sm font-medium text-slate-900 hover:text-[#4F46E5]">
+                              {issue.title}
+                            </Link>
+                            <p className="text-xs text-slate-500">
+                              {issue.project?.code || 'Workspace'} · {issue.status}
+                            </p>
+                          </div>
+                          <PriorityBadge priority={issue.priority} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SectionCard>
+              </div>
+
+              <SectionCard title="Recent Project Activity" subtitle="Latest updates relevant to your work">
+                {data.recentActivity?.length === 0 ? (
+                  <EmptyState
+                    icon="history"
+                    title="No recent activity"
+                    description="Activity events on your assigned projects will appear here."
+                  />
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {data.recentActivity.slice(0, 8).map((item) => (
+                      <li key={item.id} className="py-2.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm text-slate-800">{item.summary}</p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {item.actor?.fullName || 'System'}
+                            {item.project ? ` · ${item.project.code}` : ''}
+                          </p>
+                        </div>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {new Date(item.createdAt).toLocaleDateString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </SectionCard>
+            </>
+          )}
+        </div>
       </AppShell>
     );
   }

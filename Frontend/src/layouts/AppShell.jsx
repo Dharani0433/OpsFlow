@@ -1,15 +1,40 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { authApi } from '../services/apiClient';
 import { RoleBadge } from '../components/business/StatusBadges';
 
 export default function AppShell({ breadcrumbs = [], children }) {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { organization, role, visibleNavItems, clearWorkspace } = useWorkspace();
+  const { organizationId, organization, role, visibleNavItems, clearWorkspace } = useWorkspace();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const loadUnreadCount = useCallback(async () => {
+    if (!organizationId) {
+      setUnreadCount(0);
+      return;
+    }
+    try {
+      const res = await authApi.notifications.unreadCount(organizationId);
+      const count = Number(res?.data?.unreadCount ?? 0);
+      setUnreadCount(Number.isFinite(count) ? count : 0);
+    } catch {
+      // Ignore transient badge errors; notifications page surfaces full state.
+    }
+  }, [organizationId]);
+
+  useEffect(() => {
+    loadUnreadCount();
+    const handleRefresh = () => loadUnreadCount();
+    window.addEventListener('opsflow:notifications-updated', handleRefresh);
+    return () => {
+      window.removeEventListener('opsflow:notifications-updated', handleRefresh);
+    };
+  }, [loadUnreadCount]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -20,6 +45,9 @@ export default function AppShell({ breadcrumbs = [], children }) {
         replace: true,
         state: { notice: 'You have been signed out safely.' },
       });
+    } catch {
+      clearWorkspace();
+      navigate('/login', { replace: true });
     } finally {
       setLoggingOut(false);
     }
@@ -100,6 +128,16 @@ export default function AppShell({ breadcrumbs = [], children }) {
             <div className="flex-1 overflow-y-auto">
               {renderNavLinks(() => setMobileMenuOpen(false))}
             </div>
+            <div className="p-4 border-t border-slate-800 flex flex-col gap-2">
+              <Link
+                to="/select-workspace"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <span className="material-symbols-outlined text-[18px]">swap_horiz</span>
+                <span>Switch Workspace</span>
+              </Link>
+            </div>
           </aside>
         </div>
       )}
@@ -142,11 +180,16 @@ export default function AppShell({ breadcrumbs = [], children }) {
 
             <Link
               to="/notifications"
-              className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors"
+              className="relative p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors"
               title="Notifications"
-              aria-label="Notifications"
+              aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
             >
               <span className="material-symbols-outlined text-[20px]">notifications</span>
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
             </Link>
 
             <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-200">

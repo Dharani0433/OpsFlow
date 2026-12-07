@@ -14,6 +14,11 @@ import {
   VERIFICATION_ERROR_CODES,
 } from '../services/verification.service.js';
 import { AuthError, AUTH_ERROR_CODES } from '../services/auth.service.js';
+import {
+  PasswordRecoveryError,
+  PASSWORD_RECOVERY_ERROR_CODES,
+  GENERIC_INVALID_RESET_TOKEN_MESSAGE,
+} from '../services/passwordRecovery.service.js';
 import { EmailDeliveryError } from '../services/email.service.js';
 import { BusinessError, BUSINESS_ERROR_CODES } from '../utils/businessError.js';
 
@@ -336,6 +341,36 @@ export function createErrorHandler(options = {}) {
         success: false,
         code: 'INTERNAL_SERVER_ERROR',
         message: 'Unable to process authentication request due to an internal error.',
+      });
+    }
+
+    // 3d-bis. Handle trusted PasswordRecoveryError instances via explicit allowlist mapping ONLY
+    if (safeInstanceOf(err, PasswordRecoveryError)) {
+      const recoveryCode = safeGetProp(err, 'code');
+      if (recoveryCode === PASSWORD_RECOVERY_ERROR_CODES.INVALID_RESET_TOKEN) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_RESET_TOKEN',
+          message: GENERIC_INVALID_RESET_TOKEN_MESSAGE,
+        });
+      }
+
+      if (recoveryCode === PASSWORD_RECOVERY_ERROR_CODES.VALIDATION_ERROR) {
+        const rawMessage = safeGetProp(err, 'message');
+        return res.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message:
+            typeof rawMessage === 'string' && rawMessage.length > 0
+              ? rawMessage
+              : 'Please check your password reset details.',
+        });
+      }
+
+      return res.status(500).json({
+        success: false,
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Unable to process password recovery request due to an internal error.',
       });
     }
 

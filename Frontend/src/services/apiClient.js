@@ -189,6 +189,172 @@ export function createApiClient(options = {}) {
     logout() {
       return request('/api/auth/logout', { method: 'POST', body: {} });
     },
+    forgotPassword(email) {
+      return request('/api/auth/forgot-password', { method: 'POST', body: { email } });
+    },
+    resetPassword(payload) {
+      return request('/api/auth/reset-password', { method: 'POST', body: payload });
+    },
+    workspaces: {
+      list(optionsArg = {}) {
+        return request('/api/workspaces', { method: 'GET', ...optionsArg });
+      },
+      getCurrent(organizationId, optionsArg = {}) {
+        return request('/api/workspaces/current', {
+          method: 'GET',
+          organizationId,
+          ...optionsArg,
+        });
+      },
+      select(organizationId) {
+        return request('/api/workspaces/select', {
+          method: 'POST',
+          body: { organizationId },
+        });
+      },
+    },
+    invitations: {
+      preview(token, optionsArg = {}) {
+        return request(`/api/invitations/preview${buildQueryString({ token })}`, {
+          method: 'GET',
+          ...optionsArg,
+        });
+      },
+      acceptNewUser(payload) {
+        return request('/api/invitations/accept', { method: 'POST', body: payload });
+      },
+      acceptAuthenticated(token) {
+        return request('/api/invitations/accept-authenticated', {
+          method: 'POST',
+          body: { token },
+        });
+      },
+      list(organizationId, params = {}) {
+        return request(`/api/invitations${buildQueryString(params)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      create(organizationId, payload) {
+        return request('/api/invitations', {
+          method: 'POST',
+          body: payload,
+          organizationId,
+        });
+      },
+      revoke(organizationId, invitationId) {
+        return request(`/api/invitations/${encodeURIComponent(invitationId)}/revoke`, {
+          method: 'POST',
+          body: {},
+          organizationId,
+        });
+      },
+    },
+    team: {
+      list(organizationId, params = {}) {
+        return request(`/api/team/members${buildQueryString(params)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      get(organizationId, membershipId) {
+        return request(`/api/team/members/${encodeURIComponent(membershipId)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      update(organizationId, membershipId, payload) {
+        return request(`/api/team/members/${encodeURIComponent(membershipId)}`, {
+          method: 'PATCH',
+          body: payload,
+          organizationId,
+        });
+      },
+    },
+    issues: {
+      list(organizationId, params = {}) {
+        return request(`/api/issues${buildQueryString(params)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      create(organizationId, payload) {
+        return request('/api/issues', {
+          method: 'POST',
+          body: payload,
+          organizationId,
+        });
+      },
+      get(organizationId, issueId) {
+        return request(`/api/issues/${encodeURIComponent(issueId)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      update(organizationId, issueId, payload) {
+        return request(`/api/issues/${encodeURIComponent(issueId)}`, {
+          method: 'PATCH',
+          body: payload,
+          organizationId,
+        });
+      },
+    },
+    incidents: {
+      list(organizationId, params = {}) {
+        return request(`/api/incidents${buildQueryString(params)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      create(organizationId, payload) {
+        return request('/api/incidents', {
+          method: 'POST',
+          body: payload,
+          organizationId,
+        });
+      },
+      get(organizationId, incidentId) {
+        return request(`/api/incidents/${encodeURIComponent(incidentId)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      update(organizationId, incidentId, payload) {
+        return request(`/api/incidents/${encodeURIComponent(incidentId)}`, {
+          method: 'PATCH',
+          body: payload,
+          organizationId,
+        });
+      },
+    },
+    notifications: {
+      list(organizationId, params = {}) {
+        return request(`/api/notifications${buildQueryString(params)}`, {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      unreadCount(organizationId) {
+        return request('/api/notifications/unread-count', {
+          method: 'GET',
+          organizationId,
+        });
+      },
+      markRead(organizationId, notificationId) {
+        return request(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+          method: 'POST',
+          body: {},
+          organizationId,
+        });
+      },
+      markAllRead(organizationId) {
+        return request('/api/notifications/read-all', {
+          method: 'POST',
+          body: {},
+          organizationId,
+        });
+      },
+    },
     projects: {
       list(organizationId, params = {}) {
         return request(`/api/projects${buildQueryString(params)}`, { method: 'GET', organizationId });
@@ -281,6 +447,12 @@ export function createApiClient(options = {}) {
     dashboard: {
       getOverview(organizationId) {
         return request('/api/dashboards/overview', { method: 'GET', organizationId });
+      },
+      getTeamLead(organizationId) {
+        return request('/api/dashboards/team-lead', { method: 'GET', organizationId });
+      },
+      getDeveloper(organizationId) {
+        return request('/api/dashboards/developer', { method: 'GET', organizationId });
       },
     },
     analytics: {

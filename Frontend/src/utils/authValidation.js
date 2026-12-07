@@ -377,3 +377,21 @@ export function validateSafeRedirect(targetUrl, defaultPath = '/login') {
 
   return defaultPath;
 }
+
+const STRICT_AUTH_TOKEN_REGEX = /^[0-9a-f]{64}$/;
+
+/**
+ * Validates exact AUTH-TOKEN-001 64-character lowercase hexadecimal token format
+ * without trimming or normalization.
+ *
+ * @param {unknown} token
+ * @returns {boolean}
+ */
+export function isStrictAuthTokenFormat(token) {
+  return (
+    typeof token === 'string' &&
+    token.length === 64 &&
+    !/[\s\r\n\0]/.test(token) &&
+    STRICT_AUTH_TOKEN_REGEX.test(token)
+  );
+}

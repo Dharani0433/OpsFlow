@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import SplitAuthLayout from '../../layouts/SplitAuthLayout';
 import AuthInput from '../../components/auth/AuthInput';
@@ -6,6 +6,8 @@ import PasswordInput from '../../components/auth/PasswordInput';
 import AuthButton from '../../components/auth/AuthButton';
 import AuthStatus from '../../components/auth/AuthStatus';
 import { useAuth } from '../../context/AuthContext';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import { authApi } from '../../services/apiClient';
 import {
   validateEmail,
   validateLoginPassword,
@@ -21,8 +23,12 @@ export default function Login() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const { login, isAuthenticated } = useAuth();
+  const { setWorkspaceAuth } = useWorkspace();
+  const submittingRef = useRef(false);
 
-  const safeRedirect = validateSafeRedirect(searchParams.get('redirect'), '/account');
+  const rawRedirectParam = searchParams.get('redirect');
+  const hasExplicitRedirect = Boolean(rawRedirectParam);
+  const safeRedirect = validateSafeRedirect(rawRedirectParam, '/select-workspace');
 
   const [email, setEmail] = useState(location.state?.email || '');
   const [password, setPassword] = useState('');
@@ -41,7 +47,7 @@ export default function Login() {
   );
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && !submittingRef.current) {
       navigate(safeRedirect, { replace: true });
     }
   }, [isAuthenticated, navigate, safeRedirect]);
@@ -66,6 +72,7 @@ export default function Login() {
 
     setErrors({});
     setLoading(true);
+    submittingRef.current = true;
 
     try {
       await login({
@@ -73,7 +80,28 @@ export default function Login() {
         password,
         rememberMe,
       });
-      navigate(safeRedirect, { replace: true });
+
+      if (hasExplicitRedirect && safeRedirect !== '/login') {
+        navigate(safeRedirect, { replace: true });
+        return;
+      }
+
+      try {
+        const wsRes = await authApi.workspaces.list();
+        const workspaces = Array.isArray(wsRes?.data?.workspaces) ? wsRes.data.workspaces : [];
+        if (workspaces.length === 1 && workspaces[0]?.organization?.id) {
+          const selectRes = await authApi.workspaces.select(workspaces[0].organization.id);
+          if (selectRes?.data?.organization && selectRes?.data?.membership) {
+            setWorkspaceAuth(selectRes.data);
+            navigate('/dashboard', { replace: true });
+            return;
+          }
+        }
+      } catch {
+        // Fall through to workspace selection screen cleanly if discovery fails
+      }
+
+      navigate('/select-workspace', { replace: true });
     } catch (err) {
       if (err?.code === 'EMAIL_NOT_VERIFIED') {
         setNeedsVerification(true);
@@ -96,6 +124,7 @@ export default function Login() {
         });
       }
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };

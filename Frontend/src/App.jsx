@@ -25,7 +25,10 @@ import ProjectDetailPage from './pages/business/ProjectDetailPage';
 import TasksPage from './pages/business/TasksPage';
 import TaskDetailPage from './pages/business/TaskDetailPage';
 import AnalyticsPage from './pages/business/AnalyticsPage';
-import ModulePlaceholderPage from './pages/business/ModulePlaceholderPage';
+import TeamManagementPage from './pages/business/TeamManagementPage';
+import IssuesPage from './pages/business/IssuesPage';
+import IncidentsPage from './pages/business/IncidentsPage';
+import NotificationsPage from './pages/business/NotificationsPage';
 
 /**
  * Protects authenticated routes cleanly while waiting for initial /api/auth/me check.
@@ -72,7 +75,13 @@ function RequireWorkspace({ children, allowedRoles = null }) {
   }
 
   if (!isAuthorized) {
-    return <Navigate to="/select-workspace" replace />;
+    const redirectTarget = `${location.pathname}${location.search || ''}`;
+    return (
+      <Navigate
+        to={`/select-workspace?redirect=${encodeURIComponent(redirectTarget)}`}
+        replace
+      />
+    );
   }
 
   if (Array.isArray(allowedRoles) && !allowedRoles.includes(role)) {
@@ -213,7 +222,7 @@ export default function App() {
             path="/team"
             element={
               <RequireWorkspace allowedRoles={['OWNER', 'PROJECT_MANAGER']}>
-                <ModulePlaceholderPage title="Team Management" icon="group" />
+                <TeamManagementPage />
               </RequireWorkspace>
             }
           />
@@ -221,7 +230,7 @@ export default function App() {
             path="/issues"
             element={
               <RequireWorkspace>
-                <ModulePlaceholderPage title="Issues & Bug Tracking" icon="bug_report" />
+                <IssuesPage />
               </RequireWorkspace>
             }
           />
@@ -229,7 +238,7 @@ export default function App() {
             path="/incidents"
             element={
               <RequireWorkspace>
-                <ModulePlaceholderPage title="Incident Management" icon="warning" />
+                <IncidentsPage />
               </RequireWorkspace>
             }
           />
@@ -237,7 +246,7 @@ export default function App() {
             path="/notifications"
             element={
               <RequireWorkspace>
-                <ModulePlaceholderPage title="Notifications" icon="notifications" />
+                <NotificationsPage />
               </RequireWorkspace>
             }
           />
