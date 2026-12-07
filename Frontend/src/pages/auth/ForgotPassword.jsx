@@ -7,31 +7,23 @@ import AuthButton from '../../components/auth/AuthButton';
 import AuthStatus from '../../components/auth/AuthStatus';
 import Icon from '../../components/common/Icon';
 import { validateForgotPasswordEmail } from '../../utils/authValidation';
+import { authApi } from '../../services/apiClient';
 
 /**
  * OpsFlow Forgot Password Page
  * Route: /forgot-password
- * Reference: forgot-password.png
- *
- * Implements:
- * - CenteredAuthLayout with common Logo and Help & Support header
- * - Centered AuthCard with key icon
- * - Accessible Work email input with inline validation
- * - Neutral confirmation feedback ("If an account exists...") preventing account enumeration
- * - Explicit prototype preview notice (no actual email sent)
- * - Accessible "Back to sign in" navigation
- * - No outdated "end-to-end encrypted recovery" claim
  */
 export default function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState(null);
+  const [statusError, setStatusError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (loading) return; // Prevent duplicate submissions
+    if (loading) return;
 
     const validationError = validateForgotPasswordEmail(email);
     if (validationError) {
@@ -40,13 +32,32 @@ export default function ForgotPassword() {
     }
 
     setError(null);
+    setStatusError(null);
     setLoading(true);
 
-    // Simulate async network request
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      await authApi.forgotPassword(email.trim());
       setSubmitted(true);
-    }, 600);
+    } catch (err) {
+      if (err?.status === 429 || err?.code === 'RATE_LIMIT_EXCEEDED') {
+        setStatusError({
+          type: 'warning',
+          title: 'Too many requests',
+          message: err?.message || 'Too many password reset requests. Please try again later.',
+        });
+      } else if (err?.status === 400) {
+        const emailFieldErr = err?.errors?.find((item) => item.field === 'email')?.message;
+        setError(emailFieldErr || err?.message || 'Please provide a valid email address.');
+      } else {
+        setStatusError({
+          type: 'error',
+          title: 'Request unavailable',
+          message: err?.message || 'Unable to submit password reset request. Please try again.',
+        });
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -61,17 +72,10 @@ export default function ForgotPassword() {
         <div className="w-full flex flex-col gap-5">
           {submitted ? (
             <div className="flex flex-col gap-4 text-center">
-              {/* Neutral confirmation preventing account enumeration */}
               <AuthStatus
                 type="info"
                 title="Check your inbox"
                 message="If an account exists for this email address, you will receive a password reset link shortly."
-              />
-
-              <AuthStatus
-                type="warning"
-                title="Prototype preview"
-                message="Password reset email delivery is not available in this preview. No email has been sent."
               />
 
               <div className="pt-2 flex flex-col items-center gap-2">
@@ -84,7 +88,10 @@ export default function ForgotPassword() {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => setSubmitted(false)}
+                  onClick={() => {
+                    setSubmitted(false);
+                    setStatusError(null);
+                  }}
                   className="text-xs text-on-surface-variant hover:text-on-surface underline mt-1"
                 >
                   Try another email address
@@ -93,6 +100,15 @@ export default function ForgotPassword() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
+              {statusError && (
+                <AuthStatus
+                  type={statusError.type}
+                  title={statusError.title}
+                  message={statusError.message}
+                  onDismiss={() => setStatusError(null)}
+                />
+              )}
+
               <AuthInput
                 label="Work email"
                 id="forgot-email"

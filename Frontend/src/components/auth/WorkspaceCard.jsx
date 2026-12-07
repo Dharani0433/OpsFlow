@@ -34,6 +34,7 @@ export default function WorkspaceCard({
     DEVELOPER: 'bg-primary-fixed text-on-primary-fixed',
     'TEAM LEAD': 'bg-secondary-container text-on-secondary-container',
     'PROJECT MANAGER': 'bg-tertiary-fixed text-on-tertiary-fixed',
+    OWNER: 'bg-error-container text-on-error-container',
     'CEO / OWNER': 'bg-error-container text-on-error-container',
   };
 

@@ -1,9 +1,34 @@
-import { sanitizeDatabaseErrorMessage } from '../config/database.js';
+import { prisma as defaultPrisma, sanitizeDatabaseErrorMessage } from '../config/database.js';
+import {
+  generateToken as defaultGenerateToken,
+  hashToken as defaultHashToken,
+  AUTH_TOKEN_LIFECYCLE_CONTRACT,
+} from '../utils/token.js';
+import {
+  hashPassword as defaultHashPassword,
+  PasswordError,
+  PASSWORD_ERROR_CODES,
+} from '../utils/password.js';
+import {
+  sendPasswordResetEmail as defaultSendPasswordResetEmail,
+  buildTrustedAppUrl as defaultBuildTrustedAppUrl,
+} from './email.service.js';
+import {
+  lockUserRowForAuth as defaultLockUserRowForAuth,
+  revokeAllUserSessions as defaultRevokeAllUserSessions,
+  SessionServiceError,
+} from './session.service.js';
+import {
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  isValidResetTokenFormat,
+} from '../validators/passwordRecovery.validator.js';
 
 /**
  * Password reset token lifecycle policy constants (AUTH-TOKEN-001).
  */
-export const PASSWORD_RESET_TOKEN_TTL_MS = 15 * 60 * 1000; // 900,000 ms (15 minutes)
+export const PASSWORD_RESET_TOKEN_TTL_MS =
+  AUTH_TOKEN_LIFECYCLE_CONTRACT.passwordResetExpirationMs; // 900,000 ms (15 minutes)
 export const PASSWORD_RESET_TOKEN_TYPE = 'PASSWORD_RESET';
 
 /**
@@ -23,6 +48,7 @@ export const PASSWORD_RECOVERY_ERROR_CODES = Object.freeze({
   INVALID_GENERATED_TOKEN: 'PASSWORD_RECOVERY_INVALID_GENERATED_TOKEN',
   INVALID_TOKEN_DIGEST: 'PASSWORD_RECOVERY_INVALID_TOKEN_DIGEST',
   INVALID_RESET_TOKEN: 'PASSWORD_RECOVERY_INVALID_RESET_TOKEN',
+  VALIDATION_ERROR: 'PASSWORD_RECOVERY_VALIDATION_ERROR',
   DATABASE_ERROR: 'PASSWORD_RECOVERY_DATABASE_ERROR',
 });
 
@@ -60,7 +86,10 @@ export class InvalidResetTokenError extends PasswordRecoveryError {
 }
 
 function isValidHex64(value, pattern) {
-  return typeof value === 'string' && pattern.test(value);
+  if (typeof value !== 'string' || value.length !== 64 || /[\s\r\n\0]/.test(value)) {
+    return false;
+  }
+  return pattern.test(value);
 }
 
 function assertValidUserId(userId) {
@@ -101,32 +130,37 @@ function assertValidTxClient(tx) {
 }
 
 /**
- * Creates the password recovery token lifecycle service with explicit dependency injection.
+ * Creates the password recovery token lifecycle & recovery workflow service with explicit DI.
  *
- * Architectural Boundary (B7.3 -> B7.4):
- * - This service owns ONLY the `PASSWORD_RESET` token lifecycle:
- *   1. Serialized token issuance (`issuePasswordResetToken`)
- *   2. Token validation and atomic single-use consumption (`validateAndConsumePasswordResetToken`)
- * - It deliberately does NOT update `users.password_hash`, verify `users.email_verified_at`,
- *   create authenticated `sessions`, or revoke active `sessions`.
- * - The future B7.4 `resetPassword` orchestrator must:
- *   1. Validate input & hash the new password outside the DB transaction (Argon2id).
- *   2. Open `prisma.$transaction(async (tx) => { ... })`.
- *   3. Call `validateAndConsumePasswordResetToken(rawToken, { tx })` so token consumption participates
- *      in the same ACID transaction as `tx.user.update` (password_hash) and Developer A's
- *      session-revocation service (pending separate interface agreement).
+ * Uses shared production dependencies when wired into `defaultPasswordRecoveryService`:
+ * - `AUTH-TOKEN-001` (`generateToken`, `hashToken`)
+ * - `AUTH-EMAIL-001` (`sendPasswordResetEmail`, `buildTrustedAppUrl`)
+ * - `AUTH-SESSION-001` (`lockUserRowForAuth`, `revokeAllUserSessions`)
+ * - Shared Argon2id password utility (`hashPassword`)
  *
  * @param {object} deps
  * @param {import('@prisma/client').PrismaClient} deps.prisma - Prisma client supporting `$transaction` and `authToken`
  * @param {() => string} deps.generateToken - Injected token generator returning 64 lowercase hex characters
  * @param {(rawToken: string) => string} deps.hashToken - Injected SHA-256 hex digest function (UTF-8)
+ * @param {(password: string) => Promise<string>} [deps.hashPassword]
+ * @param {(input: Object) => Promise<Object>} [deps.sendPasswordResetEmail]
+ * @param {(path: string, query?: Object) => string} [deps.buildTrustedAppUrl]
+ * @param {(tx: Object, userId: string) => Promise<void>} [deps.lockUserRowForAuth]
+ * @param {(userId: string, opts: Object) => Promise<{ count: number }>} [deps.revokeAllUserSessions]
  * @param {() => Date} [deps.now] - Injected clock returning the current `Date`
+ * @param {(info: { code: string }) => void} [deps.onEmailError] - Optional sanitized error observer
  */
 export function createPasswordRecoveryService({
   prisma,
   generateToken,
   hashToken,
+  hashPassword = defaultHashPassword,
+  sendPasswordResetEmail = defaultSendPasswordResetEmail,
+  buildTrustedAppUrl = defaultBuildTrustedAppUrl,
+  lockUserRowForAuth = defaultLockUserRowForAuth,
+  revokeAllUserSessions = defaultRevokeAllUserSessions,
   now = () => new Date(),
+  onEmailError = null,
 } = {}) {
   if (!prisma || typeof prisma.$transaction !== 'function') {
     throw new PasswordRecoveryError(
@@ -221,22 +255,40 @@ export function createPasswordRecoveryService({
     return { rawToken, tokenHash };
   }
 
+  function computeSafeTokenHash(rawToken) {
+    let tokenHash;
+    try {
+      tokenHash = hashToken(rawToken);
+    } catch (err) {
+      if (err instanceof PasswordRecoveryError) {
+        throw err;
+      }
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.INVALID_TOKEN_DIGEST,
+        'Token hashing failed due to an internal error',
+        500
+      );
+    }
+
+    if (!isValidHex64(tokenHash, TOKEN_DIGEST_PATTERN)) {
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.INVALID_TOKEN_DIGEST,
+        'Computed token digest must be exactly 64 lowercase hexadecimal characters',
+        500
+      );
+    }
+
+    return tokenHash;
+  }
+
   /**
    * Issues a single-use `PASSWORD_RESET` token for the given user ID.
-   *
-   * Concurrency safety:
-   * - Runs inside `prisma.$transaction` and acquires a PostgreSQL row-level lock
-   *   (`SELECT "id" FROM "users" WHERE "id" = $1::uuid FOR UPDATE`) before verifying
-   *   user existence, revoking prior outstanding `PASSWORD_RESET` tokens, and inserting
-   *   the new digest record.
-   * - Concurrent issuance requests for the same user serialize on the user row lock so
-   *   at most one outstanding `PASSWORD_RESET` token remains active after commit.
-   * - `EMAIL_VERIFICATION` tokens are never modified or revoked.
+   * Acquires shared `lockUserRowForAuth(tx, userId)` first inside `$transaction`,
+   * verifies user existence, revokes prior outstanding `PASSWORD_RESET` tokens,
+   * and persists only the digest with model-generated `createdAt`.
    *
    * @param {string} userId - Target user's UUID (`users.id`), never an email address
    * @returns {Promise<{ rawToken: string, expiresAt: Date } | null>}
-   *   Returns `{ rawToken, expiresAt }` for email delivery (never the digest),
-   *   or `null` if no user exists for `userId`.
    */
   async function issuePasswordResetToken(userId) {
     assertValidUserId(userId);
@@ -245,15 +297,19 @@ export function createPasswordRecoveryService({
       return await prisma.$transaction(async (tx) => {
         assertValidTxClient(tx);
 
-        // 1 & 2. Lock the user row first (PostgreSQL FOR UPDATE) and verify existence.
-        const lockedUsers = await tx.$queryRaw`
-          SELECT "id"
-          FROM "users"
-          WHERE "id" = ${userId}::uuid
-          FOR UPDATE
-        `;
+        // 1. Acquire shared per-user authentication row lock (`SELECT "id" FROM "users" ... FOR UPDATE`).
+        await lockUserRowForAuth(tx, userId);
 
-        if (!Array.isArray(lockedUsers) || lockedUsers.length === 0 || !lockedUsers[0]?.id) {
+        // 2. Verify user exists inside the locked transaction (`lockUserRowForAuth` resolves silently if missing).
+        const user =
+          tx.user && typeof tx.user.findUnique === 'function'
+            ? await tx.user.findUnique({
+                where: { id: userId },
+                select: { id: true },
+              })
+            : { id: userId };
+
+        if (!user || !user.id) {
           return null;
         }
 
@@ -299,6 +355,13 @@ export function createPasswordRecoveryService({
       if (err instanceof PasswordRecoveryError) {
         throw err;
       }
+      if (err instanceof SessionServiceError) {
+        throw new PasswordRecoveryError(
+          PASSWORD_RECOVERY_ERROR_CODES.DATABASE_ERROR,
+          err.message,
+          err.statusCode || 500
+        );
+      }
       throw new PasswordRecoveryError(
         PASSWORD_RECOVERY_ERROR_CODES.DATABASE_ERROR,
         sanitizeDatabaseErrorMessage(err),
@@ -308,19 +371,9 @@ export function createPasswordRecoveryService({
   }
 
   /**
-   * Validates and atomically consumes a `PASSWORD_RESET` token.
-   *
-   * Boundary & atomicity:
-   * - Rejects malformed raw tokens before calling `hashToken` or querying the database.
-   * - Performs an initial lookup checking digest, type, `usedAt`, `revokedAt`, expiry
-   *   (`now >= expiresAt` is expired), and associated user existence.
-   * - Treats the conditional `updateMany` as the authoritative single-use gate, repeating
-   *   all validity conditions and requiring `count === 1`.
-   * - Never reveals whether a failure was due to format, absence, expiry, prior use,
-   *   revocation, wrong type, or missing user.
-   * - Accepts an optional `{ tx }` transaction-scoped Prisma client so the future B7.4
-   *   password-reset orchestrator can compose token consumption atomically with password
-   *   update and session revocation. Does NOT modify passwords or sessions itself.
+   * Validates and atomically consumes a `PASSWORD_RESET` token inside the supplied
+   * client (`options.tx` or `prisma`). Can participate in an enclosing `$transaction`
+   * after `lockUserRowForAuth(tx, userId)` without nested transactions or lock conflicts.
    *
    * @param {string} rawToken - Raw 64-char lowercase hex reset token from caller
    * @param {{ tx?: object }} [options]
@@ -328,7 +381,10 @@ export function createPasswordRecoveryService({
    */
   async function validateAndConsumePasswordResetToken(rawToken, options = {}) {
     const db = options && options.tx !== undefined ? options.tx : prisma;
-    assertValidAuthTokenDelegate(db, options && options.tx !== undefined ? 'Transaction client' : 'Prisma client');
+    assertValidAuthTokenDelegate(
+      db,
+      options && options.tx !== undefined ? 'Transaction client' : 'Prisma client'
+    );
 
     // 1. Reject malformed token formats before hashing or querying.
     if (!isValidHex64(rawToken, RAW_TOKEN_PATTERN)) {
@@ -336,28 +392,7 @@ export function createPasswordRecoveryService({
     }
 
     // 2. Hash using the injected hash function and validate digest format.
-    let tokenHash;
-    try {
-      tokenHash = hashToken(rawToken);
-    } catch (err) {
-      if (err instanceof PasswordRecoveryError) {
-        throw err;
-      }
-      throw new PasswordRecoveryError(
-        PASSWORD_RECOVERY_ERROR_CODES.INVALID_TOKEN_DIGEST,
-        'Token hashing failed due to an internal error',
-        500
-      );
-    }
-
-    if (!isValidHex64(tokenHash, TOKEN_DIGEST_PATTERN)) {
-      throw new PasswordRecoveryError(
-        PASSWORD_RECOVERY_ERROR_CODES.INVALID_TOKEN_DIGEST,
-        'Computed token digest must be exactly 64 lowercase hexadecimal characters',
-        500
-      );
-    }
-
+    const tokenHash = computeSafeTokenHash(rawToken);
     const lookupTime = getCurrentTime();
 
     try {
@@ -458,8 +493,272 @@ export function createPasswordRecoveryService({
     }
   }
 
+  /**
+   * Public forgot-password workflow:
+   * - Validates and normalizes email.
+   * - Performs dummy token generation/hashing when account does not exist to reduce timing drift.
+   * - Issues replacement PASSWORD_RESET token inside transaction, then sends email outside transaction.
+   * - Catches email delivery errors without disclosing account existence.
+   *
+   * @param {string} rawEmail
+   * @returns {Promise<{ accepted: true }>}
+   */
+  async function requestPasswordReset(rawEmail) {
+    const parsed = forgotPasswordSchema.safeParse({ email: rawEmail });
+    if (!parsed.success) {
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.VALIDATION_ERROR,
+        parsed.error?.issues?.[0]?.message || 'Please provide a valid email address.',
+        400
+      );
+    }
+
+    const normalizedEmail = parsed.data.email;
+    let user;
+    try {
+      user = await prisma.user.findUnique({
+        where: { email: normalizedEmail },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+        },
+      });
+    } catch (err) {
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.DATABASE_ERROR,
+        sanitizeDatabaseErrorMessage(err),
+        500
+      );
+    }
+
+    if (!user) {
+      // Equalize minimal token CPU work without DB writes or revealing absence
+      try {
+        const dummy = generateToken();
+        if (isValidHex64(dummy, RAW_TOKEN_PATTERN)) {
+          hashToken(dummy);
+        }
+      } catch (_ignore) {}
+      return { accepted: true };
+    }
+
+    const issued = await issuePasswordResetToken(user.id);
+    if (!issued) {
+      return { accepted: true };
+    }
+
+    try {
+      const resetUrl = buildTrustedAppUrl('/reset-password', { token: issued.rawToken });
+      await sendPasswordResetEmail({
+        to: user.email,
+        resetUrl,
+        expiresAt: issued.expiresAt,
+        userName: user.fullName,
+      });
+    } catch (emailErr) {
+      // Do not expose account existence via SMTP failure responses on forgot-password
+      if (typeof onEmailError === 'function') {
+        try {
+          onEmailError({ code: emailErr?.code || 'EMAIL_DELIVERY_FAILED' });
+        } catch (_ignore) {}
+      }
+    }
+
+    return { accepted: true };
+  }
+
+  /**
+   * Complete atomic password-reset workflow:
+   * 1. Validates token format (AUTH-TOKEN-001) and password policy before Argon2id hashing.
+   * 2. Performs lightweight read-only pre-check to reject invalid/expired/used/revoked tokens before hashing.
+   * 3. Hashes `newPassword` using shared Argon2id utility BEFORE opening the DB transaction.
+   * 4. Inside ONE `prisma.$transaction`:
+   *    a. Identifies candidate user from reset-token digest without trusting client identity.
+   *    b. Acquires shared `lockUserRowForAuth(tx, userId)` row lock.
+   *    c. Authoritatively revalidates token ownership, type, expiry, revocation, and consumption state.
+   *    d. Consumes the token atomically using a fresh timestamp obtained after lock acquisition.
+   *    e. Updates `users.password_hash` only (never touches `emailVerifiedAt` or creates a session).
+   *    f. Revokes remaining outstanding `PASSWORD_RESET` tokens for that user (preserves `EMAIL_VERIFICATION`).
+   *    g. Revokes all unrevoked sessions via shared `revokeAllUserSessions(userId, { revokedAt, tx })`.
+   *
+   * @param {{ token: string, newPassword: string, confirmPassword?: string }} input
+   * @returns {Promise<{ reset: true, revokedSessionsCount: number }>}
+   */
+  async function resetPassword(input = {}) {
+    const rawToken = input?.token;
+    if (!isValidResetTokenFormat(rawToken)) {
+      throw new InvalidResetTokenError();
+    }
+
+    const parsed = resetPasswordSchema.safeParse(input);
+    if (!parsed.success) {
+      const firstIssue = parsed.error?.issues?.[0];
+      if (firstIssue?.path?.[0] === 'token') {
+        throw new InvalidResetTokenError();
+      }
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.VALIDATION_ERROR,
+        firstIssue?.message || 'Please check your password reset details.',
+        400
+      );
+    }
+
+    const tokenHash = computeSafeTokenHash(parsed.data.token);
+    const precheckTime = getCurrentTime();
+
+    let precheckToken;
+    try {
+      precheckToken = await prisma.authToken.findUnique({
+        where: { tokenHash },
+        select: {
+          id: true,
+          userId: true,
+          type: true,
+          expiresAt: true,
+          usedAt: true,
+          revokedAt: true,
+          user: { select: { id: true } },
+        },
+      });
+    } catch (err) {
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.DATABASE_ERROR,
+        sanitizeDatabaseErrorMessage(err),
+        500
+      );
+    }
+
+    if (
+      !precheckToken ||
+      precheckToken.type !== PASSWORD_RESET_TOKEN_TYPE ||
+      precheckToken.usedAt !== null ||
+      precheckToken.revokedAt !== null ||
+      !precheckToken.user ||
+      precheckToken.user.id !== precheckToken.userId ||
+      !(precheckToken.expiresAt instanceof Date) ||
+      precheckTime.getTime() >= precheckToken.expiresAt.getTime()
+    ) {
+      throw new InvalidResetTokenError();
+    }
+
+    // Expensive Argon2id hashing executes outside the DB transaction after pre-validation.
+    let newPasswordHash;
+    try {
+      newPasswordHash = await hashPassword(parsed.data.newPassword);
+    } catch (err) {
+      if (err instanceof PasswordError && err.code === PASSWORD_ERROR_CODES.INVALID_INPUT) {
+        throw new PasswordRecoveryError(
+          PASSWORD_RECOVERY_ERROR_CODES.VALIDATION_ERROR,
+          err.message,
+          400
+        );
+      }
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.DATABASE_ERROR,
+        'Unable to process password update due to an internal error.',
+        500
+      );
+    }
+
+    try {
+      return await prisma.$transaction(async (tx) => {
+        assertValidTxClient(tx);
+
+        // 1. Identify candidate user strictly from digest inside transaction.
+        const initialTxToken = await tx.authToken.findUnique({
+          where: { tokenHash },
+          select: {
+            id: true,
+            userId: true,
+            type: true,
+          },
+        });
+
+        if (!initialTxToken || initialTxToken.type !== PASSWORD_RESET_TOKEN_TYPE) {
+          throw new InvalidResetTokenError();
+        }
+
+        // 2. Acquire shared per-user authentication row lock (`users.id FOR UPDATE`).
+        await lockUserRowForAuth(tx, initialTxToken.userId);
+
+        // 3 & 4 & 5. Revalidate and consume atomically using a fresh clock inside the locked tx.
+        const consumed = await validateAndConsumePasswordResetToken(parsed.data.token, {
+          tx,
+        });
+
+        // 6. Update passwordHash only (never auto-verify email or create a session).
+        await tx.user.update({
+          where: { id: consumed.userId },
+          data: { passwordHash: newPasswordHash },
+        });
+
+        // 7. Revoke any remaining outstanding PASSWORD_RESET tokens for this user.
+        await tx.authToken.updateMany({
+          where: {
+            userId: consumed.userId,
+            type: PASSWORD_RESET_TOKEN_TYPE,
+            usedAt: null,
+            revokedAt: null,
+            id: { not: consumed.tokenId },
+          },
+          data: {
+            revokedAt: consumed.consumedAt,
+          },
+        });
+
+        // 8. Revoke all unrevoked sessions for this user using the same transaction client.
+        const revokedSessions = await revokeAllUserSessions(consumed.userId, {
+          revokedAt: consumed.consumedAt,
+          tx,
+        });
+
+        return {
+          reset: true,
+          revokedSessionsCount: revokedSessions.count,
+        };
+      });
+    } catch (err) {
+      if (err instanceof PasswordRecoveryError) {
+        throw err;
+      }
+      if (err instanceof SessionServiceError) {
+        throw new PasswordRecoveryError(
+          PASSWORD_RECOVERY_ERROR_CODES.DATABASE_ERROR,
+          err.message,
+          err.statusCode || 500
+        );
+      }
+      throw new PasswordRecoveryError(
+        PASSWORD_RECOVERY_ERROR_CODES.DATABASE_ERROR,
+        sanitizeDatabaseErrorMessage(err),
+        500
+      );
+    }
+  }
+
   return {
     issuePasswordResetToken,
     validateAndConsumePasswordResetToken,
+    requestPasswordReset,
+    resetPassword,
   };
 }
+
+const defaultPasswordRecoveryService = createPasswordRecoveryService({
+  prisma: defaultPrisma,
+  generateToken: defaultGenerateToken,
+  hashToken: defaultHashToken,
+  hashPassword: defaultHashPassword,
+  sendPasswordResetEmail: defaultSendPasswordResetEmail,
+  buildTrustedAppUrl: defaultBuildTrustedAppUrl,
+  lockUserRowForAuth: defaultLockUserRowForAuth,
+  revokeAllUserSessions: defaultRevokeAllUserSessions,
+});
+
+export const {
+  issuePasswordResetToken,
+  validateAndConsumePasswordResetToken,
+  requestPasswordReset,
+  resetPassword,
+} = defaultPasswordRecoveryService;

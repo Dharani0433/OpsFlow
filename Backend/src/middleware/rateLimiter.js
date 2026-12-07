@@ -6,6 +6,14 @@ import {
   RESEND_VERIFICATION_RATE_LIMIT,
   LOGIN_RATE_LIMIT,
   LOGOUT_RATE_LIMIT,
+  FORGOT_PASSWORD_RATE_LIMIT,
+  RESET_PASSWORD_RATE_LIMIT,
+  INVITATION_PREVIEW_RATE_LIMIT,
+  INVITATION_ACCEPT_RATE_LIMIT,
+  INVITATION_MANAGE_RATE_LIMIT,
+  WORKSPACE_RATE_LIMIT,
+  BUSINESS_API_RATE_LIMIT,
+  SESSION_ME_RATE_LIMIT,
 } from '../config/rateLimit.config.js';
 
 const MAX_SET_INTERVAL_MS = 2 ** 31 - 1;
@@ -448,4 +456,36 @@ export function createLoginRateLimiter(options = {}) {
  */
 export function createLogoutRateLimiter(options = {}) {
   return createRateLimiter(LOGOUT_RATE_LIMIT, options);
+}
+
+export function createForgotPasswordRateLimiter(options = {}) {
+  return createRateLimiter(FORGOT_PASSWORD_RATE_LIMIT, options);
+}
+
+export function createResetPasswordRateLimiter(options = {}) {
+  return createRateLimiter(RESET_PASSWORD_RATE_LIMIT, options);
+}
+
+export function createInvitationPreviewRateLimiter(options = {}) {
+  return createRateLimiter(INVITATION_PREVIEW_RATE_LIMIT, options);
+}
+
+export function createInvitationAcceptRateLimiter(options = {}) {
+  return createRateLimiter(INVITATION_ACCEPT_RATE_LIMIT, options);
+}
+
+export function createInvitationManageRateLimiter(options = {}) {
+  return createRateLimiter(INVITATION_MANAGE_RATE_LIMIT, options);
+}
+
+export function createWorkspaceRateLimiter(options = {}) {
+  return createRateLimiter(WORKSPACE_RATE_LIMIT, options);
+}
+
+export function createBusinessApiRateLimiter(options = {}) {
+  return createRateLimiter(BUSINESS_API_RATE_LIMIT, options);
+}
+
+export function createSessionMeRateLimiter(options = {}) {
+  return createRateLimiter(SESSION_ME_RATE_LIMIT, options);
 }

@@ -28,8 +28,22 @@ function makeHexToken(char = 'a') {
  */
 function createPrismaDouble(initialState = {}) {
   const state = {
-    users: new Map(initialState.users || [[USER_ID, { id: USER_ID }]]),
+    users: new Map(
+      initialState.users || [
+        [
+          USER_ID,
+          {
+            id: USER_ID,
+            email: 'alice@example.com',
+            fullName: 'Alice Developer',
+            passwordHash: '$argon2id$old-hash',
+            isActive: true,
+          },
+        ],
+      ]
+    ),
     authTokens: new Map(initialState.authTokens || []),
+    sessions: new Map(initialState.sessions || []),
   };
 
   const callOrder = [];
@@ -48,6 +62,58 @@ function createPrismaDouble(initialState = {}) {
       }
       return [];
     });
+
+    const user = {
+      findUnique: jest.fn(async ({ where, select }) => {
+        callOrder.push(`${prefix}.user.findUnique`);
+        let found = null;
+        if (where.id !== undefined) {
+          found = targetState.users.get(where.id) || null;
+        } else if (where.email !== undefined) {
+          for (const row of targetState.users.values()) {
+            if (row.email === where.email) {
+              found = row;
+              break;
+            }
+          }
+        }
+        if (!found) return null;
+        if (!select) return { ...found };
+        const picked = {};
+        for (const [k, v] of Object.entries(select)) {
+          if (v) picked[k] = found[k];
+        }
+        return picked;
+      }),
+
+      update: jest.fn(async ({ where, data }) => {
+        callOrder.push(`${prefix}.user.update`);
+        const existing = targetState.users.get(where.id);
+        if (!existing) {
+          throw new Error(`User ${where.id} not found`);
+        }
+        const updated = { ...existing, ...data };
+        targetState.users.set(where.id, updated);
+        return { ...updated };
+      }),
+    };
+
+    const session = {
+      updateMany: jest.fn(async ({ where, data }) => {
+        callOrder.push(`${prefix}.session.updateMany`);
+        let count = 0;
+        for (const [id, row] of targetState.sessions.entries()) {
+          if (where.userId !== undefined && row.userId !== where.userId) continue;
+          if (where.revokedAt === null && row.revokedAt !== null) continue;
+          if (where.expiresAt?.gt instanceof Date && !(row.expiresAt > where.expiresAt.gt)) {
+            continue;
+          }
+          targetState.sessions.set(id, { ...row, ...data });
+          count += 1;
+        }
+        return { count };
+      }),
+    };
 
     const authToken = {
       findUnique: jest.fn(async ({ where }) => {
@@ -69,7 +135,8 @@ function createPrismaDouble(initialState = {}) {
         let count = 0;
 
         for (const [id, row] of targetState.authTokens.entries()) {
-          if (where.id !== undefined && row.id !== where.id) continue;
+          if (typeof where.id === 'string' && row.id !== where.id) continue;
+          if (where.id?.not !== undefined && row.id === where.id.not) continue;
           if (where.userId !== undefined && row.userId !== where.userId) continue;
           if (where.tokenHash !== undefined && row.tokenHash !== where.tokenHash) continue;
           if (where.type !== undefined && row.type !== where.type) continue;
@@ -107,7 +174,7 @@ function createPrismaDouble(initialState = {}) {
       }),
     };
 
-    return { $queryRaw, authToken };
+    return { $queryRaw, user, session, authToken };
   }
 
   const rootDelegates = makeDelegates(state, false);
@@ -125,6 +192,9 @@ function createPrismaDouble(initialState = {}) {
         authTokens: new Map(
           Array.from(state.authTokens.entries(), ([k, v]) => [k, { ...v }])
         ),
+        sessions: new Map(
+          Array.from(state.sessions.entries(), ([k, v]) => [k, { ...v }])
+        ),
       };
 
       const txDelegates = makeDelegates(txState, true);
@@ -135,6 +205,7 @@ function createPrismaDouble(initialState = {}) {
       // Commit txState back to root state only on success
       state.users = txState.users;
       state.authTokens = txState.authTokens;
+      state.sessions = txState.sessions;
 
       return result;
     }),
@@ -389,6 +460,7 @@ describe('Password Recovery Token Lifecycle Service (Unit Tests — B7.3)', () =
       expect(callOrder).toEqual([
         'prisma.$transaction',
         'tx.$queryRaw',
+        'tx.user.findUnique',
         'tx.authToken.updateMany',
         'tx.authToken.create',
       ]);
@@ -1055,6 +1127,227 @@ describe('Password Recovery Token Lifecycle Service (Unit Tests — B7.3)', () =
       expect(warnSpy).not.toHaveBeenCalled();
       expect(errorSpy).not.toHaveBeenCalled();
       expect(tokenHash).not.toBe(rawToken);
+    });
+  });
+
+  describe('5. End-to-End Service Flows (requestPasswordReset & resetPassword)', () => {
+    test('requestPasswordReset returns uniform non-enumerating acknowledgment for unknown emails without writing tokens or sending mail', async () => {
+      const { prisma, state } = createPrismaDouble({ users: [] });
+      const sendPasswordResetEmail = jest.fn(async () => {});
+
+      const service = createPasswordRecoveryService({
+        prisma,
+        generateToken: () => makeHexToken('7'),
+        hashToken: deterministicSha256,
+        sendPasswordResetEmail,
+        now: () => new Date('2026-12-05T10:00:00.000Z'),
+      });
+
+      const resUnknown1 = await service.requestPasswordReset('nobody@example.com');
+      const resUnknown2 = await service.requestPasswordReset('  OTHER.NOBODY@EXAMPLE.COM  ');
+
+      expect(resUnknown1).toEqual(resUnknown2);
+      expect(resUnknown1).toEqual({ accepted: true });
+      expect(state.authTokens.size).toBe(0);
+      expect(sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
+    test('requestPasswordReset issues token in DB and delivers reset email OUTSIDE the transaction', async () => {
+      const t0 = new Date('2026-12-05T10:00:00.000Z');
+      const rawToken = makeHexToken('9');
+      const { prisma, state } = createPrismaDouble();
+      const events = [];
+
+      const origTx = prisma.$transaction;
+      prisma.$transaction = jest.fn(async (cb) => {
+        events.push('tx:start');
+        const out = await origTx(cb);
+        events.push('tx:end');
+        return out;
+      });
+
+      const sendPasswordResetEmail = jest.fn(async () => {
+        events.push('email:send');
+      });
+
+      const service = createPasswordRecoveryService({
+        prisma,
+        generateToken: () => rawToken,
+        hashToken: deterministicSha256,
+        sendPasswordResetEmail,
+        now: () => t0,
+      });
+
+      const result = await service.requestPasswordReset('  Alice@Example.com ');
+
+      expect(result).toEqual({ accepted: true });
+      expect(events).toEqual(['tx:start', 'tx:end', 'email:send']);
+      expect(state.authTokens.size).toBe(1);
+      expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+      const emailPayload = sendPasswordResetEmail.mock.calls[0][0];
+      expect(emailPayload).toMatchObject({
+        to: 'alice@example.com',
+        userName: 'Alice Developer',
+      });
+      expect(emailPayload.resetUrl).toContain(`token=${rawToken}`);
+      expect(emailPayload.expiresAt).toEqual(new Date(t0.getTime() + PASSWORD_RESET_TOKEN_TTL_MS));
+    });
+
+    test('requestPasswordReset swallows email delivery errors without returning 500 or rolling back issued token', async () => {
+      const { prisma, state } = createPrismaDouble();
+      const sendPasswordResetEmail = jest.fn(async () => {
+        throw new Error('SMTP connection timeout');
+      });
+
+      const service = createPasswordRecoveryService({
+        prisma,
+        generateToken: () => makeHexToken('b'),
+        hashToken: deterministicSha256,
+        sendPasswordResetEmail,
+        now: () => new Date('2026-12-05T10:00:00.000Z'),
+      });
+
+      const result = await service.requestPasswordReset('alice@example.com');
+      expect(result).toEqual({ accepted: true });
+      expect(state.authTokens.size).toBe(1);
+    });
+
+    test('resetPassword rejects invalid tokens BEFORE calling password hashing (Argon2id)', async () => {
+      const { prisma } = createPrismaDouble();
+      const hashPassword = jest.fn(async () => '$argon2id$new-hash');
+      const revokeAllUserSessions = jest.fn(async () => ({ count: 0 }));
+
+      const service = createPasswordRecoveryService({
+        prisma,
+        generateToken: () => makeHexToken('c'),
+        hashToken: deterministicSha256,
+        hashPassword,
+        revokeAllUserSessions,
+        now: () => new Date('2026-12-05T10:00:00.000Z'),
+      });
+
+      await expect(
+        service.resetPassword({ token: makeHexToken('d'), newPassword: 'valid-new-password' })
+      ).rejects.toBeInstanceOf(InvalidResetTokenError);
+
+      expect(hashPassword).not.toHaveBeenCalled();
+      expect(revokeAllUserSessions).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    test('resetPassword hashes outside tx, locks user row, consumes token, updates password, revokes sessions + other PASSWORD_RESET tokens, preserves EMAIL_VERIFICATION', async () => {
+      const rawToken = makeHexToken('e');
+      const tokenHash = deterministicSha256(rawToken);
+      const tIssue = new Date('2026-12-05T10:00:00.000Z');
+      const tReset = new Date('2026-12-05T10:05:00.000Z');
+      const events = [];
+
+      const activeResetId = TOKEN_ID;
+      const otherResetId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      const emailVerifyId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+      const activeSessionId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+      const { prisma, state } = createPrismaDouble({
+        authTokens: [
+          [
+            activeResetId,
+            {
+              id: activeResetId,
+              userId: USER_ID,
+              tokenHash,
+              type: PASSWORD_RESET_TOKEN_TYPE,
+              expiresAt: new Date(tIssue.getTime() + PASSWORD_RESET_TOKEN_TTL_MS),
+              usedAt: null,
+              revokedAt: null,
+              createdAt: tIssue,
+            },
+          ],
+          [
+            otherResetId,
+            {
+              id: otherResetId,
+              userId: USER_ID,
+              tokenHash: makeHexToken('1'),
+              type: PASSWORD_RESET_TOKEN_TYPE,
+              expiresAt: new Date(tIssue.getTime() + PASSWORD_RESET_TOKEN_TTL_MS),
+              usedAt: null,
+              revokedAt: null,
+              createdAt: tIssue,
+            },
+          ],
+          [
+            emailVerifyId,
+            {
+              id: emailVerifyId,
+              userId: USER_ID,
+              tokenHash: makeHexToken('2'),
+              type: 'EMAIL_VERIFICATION',
+              expiresAt: new Date(tIssue.getTime() + 3_600_000),
+              usedAt: null,
+              revokedAt: null,
+              createdAt: tIssue,
+            },
+          ],
+        ],
+        sessions: [
+          [
+            activeSessionId,
+            {
+              id: activeSessionId,
+              userId: USER_ID,
+              expiresAt: new Date(tIssue.getTime() + 3_600_000),
+              revokedAt: null,
+            },
+          ],
+        ],
+      });
+
+      const origTx = prisma.$transaction;
+      prisma.$transaction = jest.fn(async (cb) => {
+        events.push('tx:enter');
+        const out = await origTx(cb);
+        events.push('tx:exit');
+        return out;
+      });
+
+      const hashPassword = jest.fn(async (pwd) => {
+        events.push(`hash:${pwd}`);
+        return '$argon2id$brand-new-hash';
+      });
+      const revokeAllUserSessions = jest.fn(async (uid, opts) => {
+        events.push('revokeAllUserSessions');
+        return opts.tx.session.updateMany({
+          where: { userId: uid, revokedAt: null },
+          data: { revokedAt: opts.revokedAt },
+        });
+      });
+
+      const service = createPasswordRecoveryService({
+        prisma,
+        generateToken: () => makeHexToken('f'),
+        hashToken: deterministicSha256,
+        hashPassword,
+        revokeAllUserSessions,
+        now: () => tReset,
+      });
+
+      const result = await service.resetPassword({
+        token: rawToken,
+        newPassword: 'Correct Horse Staple 99',
+      });
+
+      expect(result).toEqual({
+        reset: true,
+        revokedSessionsCount: 1,
+      });
+      expect(events[0]).toBe('hash:Correct Horse Staple 99');
+      expect(events[1]).toBe('tx:enter');
+      expect(events).toContain('revokeAllUserSessions');
+      expect(state.users.get(USER_ID).passwordHash).toBe('$argon2id$brand-new-hash');
+      expect(state.authTokens.get(activeResetId).usedAt).toEqual(tReset);
+      expect(state.authTokens.get(otherResetId).revokedAt).toEqual(tReset);
+      expect(state.authTokens.get(emailVerifyId).revokedAt).toBeNull();
+      expect(state.sessions.get(activeSessionId).revokedAt).toEqual(tReset);
     });
   });
 });

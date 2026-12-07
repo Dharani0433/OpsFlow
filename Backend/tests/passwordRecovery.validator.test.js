@@ -1,7 +1,6 @@
 import {
   EMAIL_MAX_LENGTH,
-  RESET_TOKEN_MIN_LENGTH,
-  RESET_TOKEN_MAX_LENGTH,
+  RESET_TOKEN_HEX_LENGTH,
   PASSWORD_MIN_LENGTH,
   PASSWORD_MAX_LENGTH,
   forgotPasswordSchema,
@@ -10,7 +9,7 @@ import {
   validateResetPasswordRequest,
 } from '../src/validators/passwordRecovery.validator.js';
 
-const VALID_TOKEN = 'AbCdEf0123456789_xyz-UVW9876543210abcdef';
+const VALID_TOKEN = '0123456789abcdef'.repeat(4);
 const EXPECTED_INVALID_TOKEN_MESSAGE =
   'This password reset link is invalid or has expired. Please request a new one.';
 
@@ -28,9 +27,9 @@ describe('Password Recovery API Request Validators (Milestone B7.2)', () => {
     });
 
     test('accepts an email at the exact 254-character maximum (post-trim)', () => {
-      // 64 + 1 + 185 + 4 = 254 characters
+      // 64 + 1 + 60 + 1 + 60 + 1 + 63 + 4 = 254 characters (every DNS label <= 63 chars)
       const local = 'a'.repeat(64);
-      const domain = `${'b'.repeat(185)}.com`;
+      const domain = `${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(63)}.com`;
       const exactEmail = `  ${local}@${domain}  `;
       expect(exactEmail.trim().length).toBe(EMAIL_MAX_LENGTH);
 
@@ -84,7 +83,7 @@ describe('Password Recovery API Request Validators (Milestone B7.2)', () => {
       for (const email of malformedEmails) {
         const result = validateForgotPasswordRequest({ email });
         expect(result.success).toBe(false);
-        expect(result.message).toBe('Please provide a valid email address');
+        expect(result.message).toBe('Please provide a valid email address.');
       }
     });
 
@@ -138,21 +137,19 @@ describe('Password Recovery API Request Validators (Milestone B7.2)', () => {
       expect(maxRes.data.newPassword).toBe(maxPass);
     });
 
-    test('accepts tokens at min (16) and max (256) length boundaries and 64-char hex tokens', () => {
-      const minToken = 'a'.repeat(RESET_TOKEN_MIN_LENGTH);
-      const maxToken = 'Z'.repeat(RESET_TOKEN_MAX_LENGTH);
+    test('accepts strict 64-character lowercase hexadecimal tokens (AUTH-TOKEN-001)', () => {
       const hexToken = 'a1b2c3d4'.repeat(8);
+      expect(hexToken.length).toBe(RESET_TOKEN_HEX_LENGTH);
 
-      for (const token of [minToken, maxToken, hexToken]) {
-        const res = validateResetPasswordRequest({
-          token,
-          newPassword: 'correct horse battery staple',
-        });
-        expect(res.success).toBe(true);
-      }
+      const res = validateResetPasswordRequest({
+        token: hexToken,
+        newPassword: 'correct horse battery staple',
+      });
+      expect(res.success).toBe(true);
+      expect(res.data.token).toBe(hexToken);
     });
 
-    test('rejects missing, non-string, empty, and too-short tokens with generic message', () => {
+    test('rejects missing, non-string, empty, and wrong-length tokens with generic message', () => {
       const invalidTokens = [
         undefined,
         null,
@@ -161,7 +158,10 @@ describe('Password Recovery API Request Validators (Milestone B7.2)', () => {
         '',
         '   ',
         'short',
-        'a'.repeat(RESET_TOKEN_MIN_LENGTH - 1),
+        'a'.repeat(RESET_TOKEN_HEX_LENGTH - 1),
+        'a'.repeat(RESET_TOKEN_HEX_LENGTH + 1),
+        'A'.repeat(RESET_TOKEN_HEX_LENGTH),
+        'g'.repeat(RESET_TOKEN_HEX_LENGTH),
       ];
 
       for (const token of invalidTokens) {
@@ -171,29 +171,18 @@ describe('Password Recovery API Request Validators (Milestone B7.2)', () => {
         });
         expect(res.success).toBe(false);
         expect(res.message).toBe(EXPECTED_INVALID_TOKEN_MESSAGE);
+        expect(res.fieldErrors.token).toEqual([EXPECTED_INVALID_TOKEN_MESSAGE]);
       }
     });
 
-    test('rejects tokens exceeding maximum length (256 chars)', () => {
-      const oversizedToken = 'a'.repeat(RESET_TOKEN_MAX_LENGTH + 1);
-      const res = validateResetPasswordRequest({
-        token: oversizedToken,
-        newPassword: 'valid-password-123',
-      });
-
-      expect(res.success).toBe(false);
-      expect(res.message).toBe(EXPECTED_INVALID_TOKEN_MESSAGE);
-      expect(res.fieldErrors.token).toEqual([EXPECTED_INVALID_TOKEN_MESSAGE]);
-    });
-
-    test('rejects malformed tokens with non-URL-safe characters or whitespace (no silent trimming)', () => {
+    test('rejects malformed tokens with non-hex characters or whitespace (no silent trimming)', () => {
       const malformedTokens = [
         ` ${VALID_TOKEN}`,
         `${VALID_TOKEN} `,
         'token with spaces 12345',
+        `${'a'.repeat(63)}\n`,
         'token+with/plus=padding',
         'token$with!special@chars',
-        'token\nnewline12345678',
         'unicode-tokén-12345678',
       ];
 
