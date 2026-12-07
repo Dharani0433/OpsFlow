@@ -62,35 +62,44 @@ export function validateFullName(name) {
   if (!name || !String(name).trim()) {
     return 'Full name is required';
   }
-  if (String(name).trim().length < 2) {
+  const codePointLength = Array.from(String(name).trim()).length;
+  if (codePointLength < 2) {
     return 'Please enter your full name';
+  }
+  if (codePointLength > 100) {
+    return 'Full name cannot exceed 100 characters';
   }
   return null;
 }
 
 /**
  * Validates new password / passphrase according to the approved policy.
+ * Uses Unicode code point length to match backend PostgreSQL/Zod validation.
  * Does NOT silently trim or modify password string.
  */
 export function validateNewPassword(password) {
   if (!password) {
     return 'Password is required';
   }
-  if (password.length < PASSWORD_MIN_LENGTH) {
+  const codePointLength = Array.from(password).length;
+  if (codePointLength < PASSWORD_MIN_LENGTH) {
     return `Password must be at least ${PASSWORD_MIN_LENGTH} characters`;
   }
-  if (password.length > PASSWORD_MAX_LENGTH) {
+  if (codePointLength > PASSWORD_MAX_LENGTH) {
     return `Password cannot exceed ${PASSWORD_MAX_LENGTH} characters`;
   }
   return null;
 }
 
 /**
- * Validates login password (presence check only, no new-password complexity rules).
+ * Validates login password (presence check and max bound without new-password min rules).
  */
 export function validateLoginPassword(password) {
   if (!password) {
     return 'Password is required';
+  }
+  if (Array.from(password).length > PASSWORD_MAX_LENGTH) {
+    return `Password cannot exceed ${PASSWORD_MAX_LENGTH} characters`;
   }
   return null;
 }

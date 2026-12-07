@@ -11,7 +11,8 @@
     "test:unit": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathIgnorePatterns=tests/integration --runInBand",
     "test:integration": "node src/run-integration-tests.js tests/integration --runInBand",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage --runInBand",
-    "migrate:test": "node src/migrate-test-db.js"
+    "migrate:test": "node src/migrate-test-db.js",
+    "seed:demo": "node src/seed-demo.js"
   },
   "keywords": [
     "opsflow",
@@ -25,10 +26,13 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "argon2": "^0.45.2",
+    "content-type": "^2.1.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.0",
+    "nodemailer": "^10.6.3",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },

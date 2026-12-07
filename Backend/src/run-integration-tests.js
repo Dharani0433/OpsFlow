@@ -357,7 +357,15 @@ export function createIntegrationTestRunner(options = {}) {
             (SELECT count(*) FROM "memberships") as memberships,
             (SELECT count(*) FROM "sessions") as sessions,
             (SELECT count(*) FROM "auth_tokens") as auth_tokens,
-            (SELECT count(*) FROM "invitations") as invitations;
+            (SELECT count(*) FROM "invitations") as invitations,
+            (SELECT count(*) FROM "projects") as projects,
+            (SELECT count(*) FROM "project_memberships") as project_memberships,
+            (SELECT count(*) FROM "tasks") as tasks,
+            (SELECT count(*) FROM "task_comments") as task_comments,
+            (SELECT count(*) FROM "issues") as issues,
+            (SELECT count(*) FROM "incidents") as incidents,
+            (SELECT count(*) FROM "notifications") as notifications,
+            (SELECT count(*) FROM "activity_logs") as activity_logs;
         `);
 
         const preCounts = countRes.rows[0];
@@ -509,7 +517,15 @@ export function createIntegrationTestRunner(options = {}) {
             (SELECT count(*) FROM "memberships") as memberships,
             (SELECT count(*) FROM "sessions") as sessions,
             (SELECT count(*) FROM "auth_tokens") as auth_tokens,
-            (SELECT count(*) FROM "invitations") as invitations;
+            (SELECT count(*) FROM "invitations") as invitations,
+            (SELECT count(*) FROM "projects") as projects,
+            (SELECT count(*) FROM "project_memberships") as project_memberships,
+            (SELECT count(*) FROM "tasks") as tasks,
+            (SELECT count(*) FROM "task_comments") as task_comments,
+            (SELECT count(*) FROM "issues") as issues,
+            (SELECT count(*) FROM "incidents") as incidents,
+            (SELECT count(*) FROM "notifications") as notifications,
+            (SELECT count(*) FROM "activity_logs") as activity_logs;
         `);
 
         const postCounts = postCountRes.rows[0];
@@ -523,7 +539,7 @@ export function createIntegrationTestRunner(options = {}) {
         }
 
         logger.log(
-          '[Lock Runner] Post-flight check passed: all 6 application tables confirmed clean (0 rows).'
+          '[Lock Runner] Post-flight check passed: all 14 application tables confirmed clean (0 rows).'
         );
 
         // CHECK: Ensure lock was not lost during or immediately after post-flight verification

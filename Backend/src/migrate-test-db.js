@@ -26,7 +26,7 @@ async function runGuardedTestMigration() {
   console.log('   ✓ Safety guards PASSED: development & shadow databases safely isolated.');
 
   // Step 2: Execute prisma migrate deploy against opsflow_test
-  console.log('\n[Prisma Migration] 2. Applying existing migration (20261126183856_init_auth) to opsflow_test...');
+  console.log('\n[Prisma Migration] 2. Applying migrations to opsflow_test...');
   const envForPrisma = {
     ...process.env,
     NODE_ENV: 'test',
@@ -49,7 +49,7 @@ async function runGuardedTestMigration() {
   await client.connect();
 
   try {
-    // 3a. Verify the seven required tables exist
+    // 3a. Verify the fifteen required tables exist (auth + core business)
     const expectedTables = [
       '_prisma_migrations',
       'users',
@@ -58,6 +58,14 @@ async function runGuardedTestMigration() {
       'sessions',
       'auth_tokens',
       'invitations',
+      'projects',
+      'project_memberships',
+      'tasks',
+      'task_comments',
+      'issues',
+      'incidents',
+      'notifications',
+      'activity_logs',
     ];
 
     const tablesRes = await client.query(`
@@ -75,21 +83,46 @@ async function runGuardedTestMigration() {
         throw new Error(`Verification Failure: Required table "${expectedTable}" is missing from opsflow_test!`);
       }
     }
-    console.log('   ✓ All 7 required tables confirmed present in opsflow_test.');
+    console.log(`   ✓ All ${expectedTables.length} required tables confirmed present in opsflow_test.`);
 
-    // 3b. Verify _prisma_migrations record
-    const migRes = await client.query('SELECT migration_name, finished_at, rolled_back_at FROM "_prisma_migrations";');
-    if (migRes.rows.length !== 1) {
-      throw new Error(`Verification Failure: Expected exactly 1 migration record, found ${migRes.rows.length}`);
+    // 3b. Verify _prisma_migrations records
+    const migRes = await client.query(
+      'SELECT migration_name, finished_at, rolled_back_at FROM "_prisma_migrations" ORDER BY started_at ASC;'
+    );
+    const expectedMigrations = [
+      '20261126183856_init_auth',
+      '20261206181856_add_core_business_models',
+    ];
+    if (migRes.rows.length !== expectedMigrations.length) {
+      throw new Error(
+        `Verification Failure: Expected ${expectedMigrations.length} migration records, found ${migRes.rows.length}`
+      );
     }
-    const mig = migRes.rows[0];
-    if (mig.migration_name !== '20261126183856_init_auth' || !mig.finished_at || mig.rolled_back_at) {
-      throw new Error(`Verification Failure: Unexpected migration record state: ${JSON.stringify(mig)}`);
+    for (let i = 0; i < expectedMigrations.length; i += 1) {
+      const mig = migRes.rows[i];
+      if (mig.migration_name !== expectedMigrations[i] || !mig.finished_at || mig.rolled_back_at) {
+        throw new Error(`Verification Failure: Unexpected migration record state: ${JSON.stringify(mig)}`);
+      }
     }
-    console.log(`   ✓ Migration record confirmed: "${mig.migration_name}" finished successfully.`);
+    console.log(`   ✓ Migration records confirmed: ${expectedMigrations.join(', ')} finished successfully.`);
 
     // 3c. Verify all application tables contain zero records
-    const appTables = ['users', 'organizations', 'memberships', 'sessions', 'auth_tokens', 'invitations'];
+    const appTables = [
+      'users',
+      'organizations',
+      'memberships',
+      'sessions',
+      'auth_tokens',
+      'invitations',
+      'projects',
+      'project_memberships',
+      'tasks',
+      'task_comments',
+      'issues',
+      'incidents',
+      'notifications',
+      'activity_logs',
+    ];
     for (const t of appTables) {
       const countRes = await client.query(`SELECT count(*)::int as count FROM "${t}";`);
       const rowCount = countRes.rows[0].count;
@@ -98,7 +131,7 @@ async function runGuardedTestMigration() {
         throw new Error(`Verification Failure: Table "${t}" contains ${rowCount} rows! Expected 0.`);
       }
     }
-    console.log('   ✓ All 6 application tables confirmed empty (0 rows).');
+    console.log(`   ✓ All ${appTables.length} application tables confirmed empty (0 rows).`);
 
     // 3d. Verify custom CHECK constraints exist
     const checkConstraintsRes = await client.query(`
