@@ -1,8 +1,8 @@
 /**
  * OpsFlow Authentication & Form Validation Utilities
  *
- * Implements the approved modern passphrase security policy:
- * - Minimum 15 characters for new passwords (passphrase model)
+ * Implements the approved password security policy (updated Milestone B2):
+ * - Minimum 8 characters for new passwords (development-stage decision; requires security review before production)
  * - Maximum supported at least 64 characters (up to 128 supported)
  * - Allows spaces and passphrases
  * - No mandatory uppercase, lowercase, number, or special-symbol combinations
@@ -12,7 +12,7 @@
  * Full security validation will be enforced server-side by the backend API.
  */
 
-export const PASSWORD_MIN_LENGTH = 15;
+export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
 
 /**
@@ -62,35 +62,44 @@ export function validateFullName(name) {
   if (!name || !String(name).trim()) {
     return 'Full name is required';
   }
-  if (String(name).trim().length < 2) {
+  const codePointLength = Array.from(String(name).trim()).length;
+  if (codePointLength < 2) {
     return 'Please enter your full name';
+  }
+  if (codePointLength > 100) {
+    return 'Full name cannot exceed 100 characters';
   }
   return null;
 }
 
 /**
  * Validates new password / passphrase according to the approved policy.
+ * Uses Unicode code point length to match backend PostgreSQL/Zod validation.
  * Does NOT silently trim or modify password string.
  */
 export function validateNewPassword(password) {
   if (!password) {
     return 'Password is required';
   }
-  if (password.length < PASSWORD_MIN_LENGTH) {
+  const codePointLength = Array.from(password).length;
+  if (codePointLength < PASSWORD_MIN_LENGTH) {
     return `Password must be at least ${PASSWORD_MIN_LENGTH} characters`;
   }
-  if (password.length > PASSWORD_MAX_LENGTH) {
+  if (codePointLength > PASSWORD_MAX_LENGTH) {
     return `Password cannot exceed ${PASSWORD_MAX_LENGTH} characters`;
   }
   return null;
 }
 
 /**
- * Validates login password (presence check only, no new-password complexity rules).
+ * Validates login password (presence check and max bound without new-password min rules).
  */
 export function validateLoginPassword(password) {
   if (!password) {
     return 'Password is required';
+  }
+  if (Array.from(password).length > PASSWORD_MAX_LENGTH) {
+    return `Password cannot exceed ${PASSWORD_MAX_LENGTH} characters`;
   }
   return null;
 }
@@ -131,7 +140,7 @@ export function calculatePasswordStrength(password = '') {
   const checks = [
     {
       id: 'length',
-      label: `At least ${PASSWORD_MIN_LENGTH} characters (passphrases recommended)`,
+      label: `At least ${PASSWORD_MIN_LENGTH} characters`,
       met: length >= PASSWORD_MIN_LENGTH,
     },
     {
@@ -142,7 +151,7 @@ export function calculatePasswordStrength(password = '') {
     {
       id: 'extended',
       label: 'Supports long passphrases (up to 128 characters)',
-      met: length >= 20,
+      met: length >= 16,
     },
   ];
 
@@ -156,7 +165,8 @@ export function calculatePasswordStrength(password = '') {
     };
   }
 
-  if (length < 10) {
+  // Under minimum 8 characters: always Too short (score 1), even if it contains spaces
+  if (length < PASSWORD_MIN_LENGTH) {
     return {
       score: 1,
       label: 'Too short',
@@ -166,18 +176,21 @@ export function calculatePasswordStrength(password = '') {
     };
   }
 
-  if (length < PASSWORD_MIN_LENGTH) {
+  // 8 to 11 characters: Weak (score 2), regardless of whether it contains spaces
+  if (length < 12) {
     return {
       score: 2,
-      label: 'Weak — Need 15+ characters',
+      label: 'Weak',
       color: 'bg-amber-500',
       percent: 50,
       checks,
     };
   }
 
-  // Length >= 15
-  if (length >= PASSWORD_MIN_LENGTH && (password.includes(' ') || length >= 22)) {
+  // To qualify for Strong passphrase (score 4):
+  // Must be at least 16 characters AND contain spaces (multi-word passphrase), OR length >= 20.
+  // Short passwords with spaces (e.g. 8-15 characters) are NEVER classified as strong.
+  if ((length >= 16 && password.includes(' ')) || length >= 20) {
     return {
       score: 4,
       label: 'Strong passphrase',
@@ -187,6 +200,7 @@ export function calculatePasswordStrength(password = '') {
     };
   }
 
+  // 12 to 15 characters (with or without spaces), or 16-19 characters without spaces: Good (score 3)
   return {
     score: 3,
     label: 'Good',
@@ -268,7 +282,7 @@ export function validateInvitationToken(token) {
  *
  * Enforces:
  * - Full name presence (min 2 chars)
- * - Modern passphrase policy (15–128 characters, spaces and Unicode allowed)
+ * - Password policy (8–128 characters, spaces and Unicode allowed)
  * - Exact matching password confirmation
  * - Explicit agreement to Terms and Privacy Policy (unchecked by default)
  * - Token presence check
@@ -362,4 +376,22 @@ export function validateSafeRedirect(targetUrl, defaultPath = '/login') {
   }
 
   return defaultPath;
+}
+
+const STRICT_AUTH_TOKEN_REGEX = /^[0-9a-f]{64}$/;
+
+/**
+ * Validates exact AUTH-TOKEN-001 64-character lowercase hexadecimal token format
+ * without trimming or normalization.
+ *
+ * @param {unknown} token
+ * @returns {boolean}
+ */
+export function isStrictAuthTokenFormat(token) {
+  return (
+    typeof token === 'string' &&
+    token.length === 64 &&
+    !/[\s\r\n\0]/.test(token) &&
+    STRICT_AUTH_TOKEN_REGEX.test(token)
+  );
 }

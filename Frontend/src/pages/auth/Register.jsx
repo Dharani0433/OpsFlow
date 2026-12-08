@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import SplitAuthLayout from '../../layouts/SplitAuthLayout';
 import Icon from '../../components/common/Icon';
 import AuthInput from '../../components/auth/AuthInput';
@@ -7,6 +7,7 @@ import PasswordInput from '../../components/auth/PasswordInput';
 import PasswordStrength from '../../components/auth/PasswordStrength';
 import AuthButton from '../../components/auth/AuthButton';
 import AuthStatus from '../../components/auth/AuthStatus';
+import { authApi } from '../../services/apiClient';
 import {
   validateCompanyName,
   validateFullName,
@@ -18,19 +19,10 @@ import {
 
 /**
  * OpsFlow Company Registration Page
- * Reference: register.png
- *
- * Implements:
- * - SplitAuthLayout with 'register' preview panel
- * - Multi-tenant workspace onboarding form
- * - Implements approved passphrase security policy (min 15 chars, max 128)
- * - Dynamic PasswordStrength guidance indicator
- * - Matching password confirmation validation
- * - Unchecked Terms of Service and Privacy Policy checkbox
- * - Excludes role selection dropdown (owner role assigned by backend)
- * - Clear frontend-only informational message on submission
+ * Route: /register
  */
 export default function Register() {
+  const navigate = useNavigate();
   const [companyName, setCompanyName] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -41,7 +33,7 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setStatusMessage(null);
 
@@ -69,15 +61,50 @@ export default function Register() {
     setErrors({});
     setLoading(true);
 
-    // Frontend validation succeeded - display clean prototype status
-    setTimeout(() => {
-      setLoading(false);
-      setStatusMessage({
-        type: 'info',
-        title: 'Registration unavailable',
-        message: 'Workspace creation is not available in this preview. Your information has not been submitted.',
+    try {
+      const res = await authApi.register({
+        companyName: companyName.trim(),
+        fullName: fullName.trim(),
+        email: email.trim(),
+        password,
+        confirmPassword,
+        acceptTerms: agreedToTerms,
       });
-    }, 400);
+
+      const registeredEmail = res?.data?.user?.email || email.trim().toLowerCase();
+      const verificationEmailSent = res?.verificationEmailSent !== false;
+      navigate('/verify-email', {
+        replace: true,
+        state: {
+          email: registeredEmail,
+          justRegistered: true,
+          verificationEmailSent,
+        },
+      });
+    } catch (err) {
+      if (Array.isArray(err?.errors) && err.errors.length > 0) {
+        const mappedErrors = {};
+        for (const item of err.errors) {
+          if (!item?.field || !item?.message) continue;
+          const uiField = item.field === 'acceptTerms' ? 'terms' : item.field;
+          if (!mappedErrors[uiField] && uiField !== 'body') {
+            mappedErrors[uiField] = item.message;
+          }
+        }
+        setErrors(mappedErrors);
+      }
+
+      setStatusMessage({
+        type: err?.status === 429 ? 'warning' : 'error',
+        title:
+          err?.code === 'RATE_LIMIT_EXCEEDED'
+            ? 'Too many registration attempts'
+            : 'Registration could not be completed',
+        message: err?.message || 'Unable to complete registration. Please check your details.',
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -166,7 +193,7 @@ export default function Register() {
                 setPassword(e.target.value);
                 if (errors.password) setErrors((prev) => ({ ...prev, password: null }));
               }}
-              placeholder="Create a strong password (15+ chars)"
+              placeholder="Create a strong password (8+ chars)"
               error={errors.password}
               autoComplete="new-password"
               required

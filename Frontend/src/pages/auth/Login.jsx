@@ -1,37 +1,61 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import SplitAuthLayout from '../../layouts/SplitAuthLayout';
 import AuthInput from '../../components/auth/AuthInput';
 import PasswordInput from '../../components/auth/PasswordInput';
 import AuthButton from '../../components/auth/AuthButton';
 import AuthStatus from '../../components/auth/AuthStatus';
-import { validateEmail, validateLoginPassword } from '../../utils/authValidation';
+import { useAuth } from '../../context/AuthContext';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import { authApi } from '../../services/apiClient';
+import {
+  validateEmail,
+  validateLoginPassword,
+  validateSafeRedirect,
+} from '../../utils/authValidation';
 
 /**
  * OpsFlow Login Page
- * Reference: login.png
- *
- * Implements:
- * - SplitAuthLayout with 'login' preview panel
- * - Work email and Password inputs with accessible validation
- * - Password visibility toggle
- * - Forgot password navigation link
- * - Unchecked "Remember me" checkbox
- * - Sign in CTA with loading state
- * - Link to /register and invitation helper note
- * - Clear frontend-only informational message on submission
+ * Route: /login
  */
 export default function Login() {
-  const [email, setEmail] = useState('');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const { login, isAuthenticated } = useAuth();
+  const { setWorkspaceAuth } = useWorkspace();
+  const submittingRef = useRef(false);
+
+  const rawRedirectParam = searchParams.get('redirect');
+  const hasExplicitRedirect = Boolean(rawRedirectParam);
+  const safeRedirect = validateSafeRedirect(rawRedirectParam, '/select-workspace');
+
+  const [email, setEmail] = useState(location.state?.email || '');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [statusMessage, setStatusMessage] = useState(() =>
+    location.state?.notice
+      ? {
+          type: 'info',
+          title: 'Signed out',
+          message: location.state.notice,
+        }
+      : null
+  );
 
-  const handleSubmit = (e) => {
+  useEffect(() => {
+    if (isAuthenticated && !submittingRef.current) {
+      navigate(safeRedirect, { replace: true });
+    }
+  }, [isAuthenticated, navigate, safeRedirect]);
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setStatusMessage(null);
+    setNeedsVerification(false);
 
     // Validate fields
     const emailError = validateEmail(email);
@@ -48,16 +72,61 @@ export default function Login() {
 
     setErrors({});
     setLoading(true);
+    submittingRef.current = true;
 
-    // Frontend validation succeeded - display clean prototype status
-    setTimeout(() => {
-      setLoading(false);
-      setStatusMessage({
-        type: 'info',
-        title: 'Authentication unavailable',
-        message: 'Sign-in is not available in this preview. Your information has not been submitted.',
+    try {
+      await login({
+        email: email.trim(),
+        password,
+        rememberMe,
       });
-    }, 400);
+
+      if (hasExplicitRedirect && safeRedirect !== '/login') {
+        navigate(safeRedirect, { replace: true });
+        return;
+      }
+
+      try {
+        const wsRes = await authApi.workspaces.list();
+        const workspaces = Array.isArray(wsRes?.data?.workspaces) ? wsRes.data.workspaces : [];
+        if (workspaces.length === 1 && workspaces[0]?.organization?.id) {
+          const selectRes = await authApi.workspaces.select(workspaces[0].organization.id);
+          if (selectRes?.data?.organization && selectRes?.data?.membership) {
+            setWorkspaceAuth(selectRes.data);
+            navigate('/dashboard', { replace: true });
+            return;
+          }
+        }
+      } catch {
+        // Fall through to workspace selection screen cleanly if discovery fails
+      }
+
+      navigate('/select-workspace', { replace: true });
+    } catch (err) {
+      if (err?.code === 'EMAIL_NOT_VERIFIED') {
+        setNeedsVerification(true);
+        setStatusMessage({
+          type: 'warning',
+          title: 'Verify your work email',
+          message: err.message || 'Please verify your email address before signing in.',
+        });
+      } else if (err?.code === 'RATE_LIMIT_EXCEEDED' || err?.status === 429) {
+        setStatusMessage({
+          type: 'warning',
+          title: 'Too many sign-in attempts',
+          message: err?.message || 'Too many attempts. Please try again later.',
+        });
+      } else {
+        setStatusMessage({
+          type: 'error',
+          title: 'Sign in failed',
+          message: err?.message || 'Invalid email or password.',
+        });
+      }
+    } finally {
+      submittingRef.current = false;
+      setLoading(false);
+    }
   };
 
   return (
@@ -75,12 +144,25 @@ export default function Login() {
 
         {/* Status Feedback Banner */}
         {statusMessage && (
-          <AuthStatus
-            type={statusMessage.type}
-            title={statusMessage.title}
-            message={statusMessage.message}
-            onDismiss={() => setStatusMessage(null)}
-          />
+          <div className="flex flex-col gap-2">
+            <AuthStatus
+              type={statusMessage.type}
+              title={statusMessage.title}
+              message={statusMessage.message}
+              onDismiss={() => setStatusMessage(null)}
+            />
+            {needsVerification && (
+              <div className="text-right">
+                <Link
+                  to="/verify-email"
+                  state={{ email: email.trim().toLowerCase() }}
+                  className="text-xs font-semibold text-primary hover:underline"
+                >
+                  Go to email verification &rarr;
+                </Link>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Login Form */}

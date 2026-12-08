@@ -4,9 +4,9 @@ import { calculatePasswordStrength, PASSWORD_MIN_LENGTH } from '../../utils/auth
 /**
  * Reusable Password Strength Indicator
  *
- * Implements the approved modern passphrase policy:
- * - Minimum 15 characters for new passwords
- * - Supports at least 64+ characters
+ * Implements the approved password policy (Milestone B2):
+ * - Minimum 8 characters for new passwords (development-stage policy)
+ * - Supports at least 64+ characters (up to 128 supported)
  * - Allows spaces and passphrases
  * - No arbitrary combinations of uppercase, lowercase, numbers, or symbols
  * - Visual 4-segment meter + guidance checklist
