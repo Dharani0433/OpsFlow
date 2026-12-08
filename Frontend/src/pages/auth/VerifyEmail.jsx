@@ -29,7 +29,7 @@ function verifyTokenOnce(token) {
 export default function VerifyEmail() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tokenFromUrl = searchParams.get('token');
+  const [tokenFromUrl] = useState(() => searchParams.get('token') || '');
 
   const registeredEmail = location.state?.email || null;
   const justRegistered = Boolean(location.state?.justRegistered);
@@ -52,11 +52,15 @@ export default function VerifyEmail() {
       : null
   );
 
+  // Strip any raw verification token from the URL / browser history cleanly without cancelling verification
+  useEffect(() => {
+    if (searchParams.has('token')) {
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
   useEffect(() => {
     if (!tokenFromUrl) return;
-
-    // Remove the raw verification token from the URL / browser history immediately
-    setSearchParams({}, { replace: true });
 
     let active = true;
     setVerifying(true);
@@ -92,7 +96,7 @@ export default function VerifyEmail() {
     return () => {
       active = false;
     };
-  }, [tokenFromUrl, setSearchParams]);
+  }, [tokenFromUrl]);
 
   useEffect(() => {
     if (cooldown <= 0) return;

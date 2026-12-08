@@ -27,6 +27,13 @@ export const EMAIL_ERROR_CODES = Object.freeze({
   DELIVERY_FAILED: 'EMAIL_DELIVERY_FAILED',
 });
 
+export const SMTP_TIMEOUTS = Object.freeze({
+  connectionTimeout: 5000,
+  greetingTimeout: 5000,
+  socketTimeout: 10000,
+  sendTimeoutMs: 15000,
+});
+
 const EMAIL_SIMPLE_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
@@ -38,13 +45,56 @@ export class EmailDeliveryError extends Error {
    * @param {string} code - One of EMAIL_ERROR_CODES
    * @param {string} message - Safe diagnostic message
    * @param {number} [statusCode=502]
+   * @param {string | null} [diagnosticCode=null]
    */
-  constructor(code, message, statusCode = 502) {
+  constructor(code, message, statusCode = 502, diagnosticCode = null) {
     super(message);
     this.name = 'EmailDeliveryError';
     this.code = code;
     this.statusCode = statusCode;
+    this.diagnosticCode = diagnosticCode;
   }
+}
+
+function classifyEmailTransportFailure(err) {
+  const rawCode = typeof err?.code === 'string' ? err.code.toUpperCase() : '';
+  const rawMsg = typeof err?.message === 'string' ? err.message.toLowerCase() : '';
+
+  if (
+    rawCode === 'ETIMEDOUT' ||
+    rawCode === 'ESOCKETTIMEDOUT' ||
+    rawMsg.includes('timed out') ||
+    rawMsg.includes('timeout')
+  ) {
+    return {
+      diagnosticCode: 'SMTP_TIMEOUT',
+      // A local timeout rejects awaiting confirmation; the peer SMTP server may still accept an in-flight command.
+      message:
+        'Transactional email delivery timed out before confirmation; delivery status is indeterminate',
+    };
+  }
+  if (rawCode === 'ECONNREFUSED' || rawMsg.includes('econnrefused')) {
+    return {
+      diagnosticCode: 'SMTP_CONNECTION_REFUSED',
+      message: 'Mail server connection was refused during transactional email delivery',
+    };
+  }
+  if (rawCode === 'ENOTFOUND' || rawCode === 'EAI_AGAIN') {
+    return {
+      diagnosticCode: 'SMTP_HOST_UNREACHABLE',
+      message: 'Mail server host could not be resolved during transactional email delivery',
+    };
+  }
+  if (rawCode === 'EAUTH' || Number(err?.responseCode) === 535) {
+    return {
+      diagnosticCode: 'SMTP_AUTH_FAILED',
+      message: 'Mail server rejected SMTP authentication credentials',
+    };
+  }
+  return {
+    diagnosticCode: 'SMTP_TRANSPORT_ERROR',
+    message: 'Unable to deliver transactional email',
+  };
 }
 
 /**
@@ -224,7 +274,7 @@ function formatExpirationLabel(expiresAt) {
   return date.toUTCString();
 }
 
-function resolveTransporter(envConfig, injectedTransporter) {
+function resolveTransporter(envConfig, injectedTransporter, createTransportFn = nodemailer.createTransport) {
   if (injectedTransporter) {
     if (typeof injectedTransporter.sendMail !== 'function') {
       throw new EmailDeliveryError(
@@ -238,7 +288,7 @@ function resolveTransporter(envConfig, injectedTransporter) {
 
   if (envConfig.NODE_ENV === 'test') {
     return {
-      transporter: nodemailer.createTransport({ jsonTransport: true }),
+      transporter: createTransportFn({ jsonTransport: true }),
       transportMode: 'json-test',
     };
   }
@@ -269,6 +319,9 @@ function resolveTransporter(envConfig, injectedTransporter) {
     host: envConfig.SMTP_HOST,
     port: envConfig.SMTP_PORT,
     secure: Boolean(envConfig.SMTP_SECURE),
+    connectionTimeout: SMTP_TIMEOUTS.connectionTimeout,
+    greetingTimeout: SMTP_TIMEOUTS.greetingTimeout,
+    socketTimeout: SMTP_TIMEOUTS.socketTimeout,
   };
 
   if (envConfig.SMTP_USER && envConfig.SMTP_PASS) {
@@ -279,7 +332,7 @@ function resolveTransporter(envConfig, injectedTransporter) {
   }
 
   return {
-    transporter: nodemailer.createTransport(transportOptions),
+    transporter: createTransportFn(transportOptions),
     transportMode: 'smtp',
   };
 }
@@ -318,6 +371,11 @@ function renderEmailHtmlShell({ title, bodyHtml }) {
  */
 export function createEmailService(dependencies = {}) {
   const envConfig = dependencies.envConfig || env;
+  const createTransportFn = dependencies.createTransportFn || nodemailer.createTransport;
+  const sendTimeoutMs =
+    Number.isFinite(dependencies.sendTimeoutMs) && dependencies.sendTimeoutMs > 0
+      ? dependencies.sendTimeoutMs
+      : SMTP_TIMEOUTS.sendTimeoutMs;
   const fromAddress = assertCleanHeaderValue(
     envConfig.EMAIL_FROM || 'OpsFlow <no-reply@opsflow.local>',
     'Sender email address'
@@ -328,29 +386,69 @@ export function createEmailService(dependencies = {}) {
     const cleanSubject = assertCleanHeaderValue(subject, 'Email subject');
     const { transporter, transportMode } = resolveTransporter(
       envConfig,
-      dependencies.transporter
+      dependencies.transporter,
+      createTransportFn
     );
 
     let info;
+    let timeoutTimer = null;
     try {
-      info = await transporter.sendMail({
-        from: fromAddress,
-        to: recipient,
-        subject: cleanSubject,
-        text,
-        html,
+      const sendPromise = Promise.resolve().then(() =>
+        transporter.sendMail({
+          from: fromAddress,
+          to: recipient,
+          subject: cleanSubject,
+          text,
+          html,
+        })
+      );
+      // Prevent UnhandledPromiseRejection if the underlying transport rejects after timeout wins the race
+      sendPromise.catch(() => {});
+
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutTimer = setTimeout(() => {
+          try {
+            if (typeof transporter?.close === 'function') {
+              transporter.close();
+            }
+          } catch (_closeErr) {
+            // Ignore close failure on timed-out transport
+          }
+          const timeoutErr = new Error('SMTP delivery timed out');
+          timeoutErr.code = 'ETIMEDOUT';
+          reject(timeoutErr);
+        }, sendTimeoutMs);
+        if (typeof timeoutTimer.unref === 'function') {
+          timeoutTimer.unref();
+        }
       });
-    } catch (_err) {
+
+      info = await Promise.race([sendPromise, timeoutPromise]);
+    } catch (err) {
+      const safeDiag = classifyEmailTransportFailure(err);
       throw new EmailDeliveryError(
         EMAIL_ERROR_CODES.DELIVERY_FAILED,
-        'Unable to deliver transactional email',
-        502
+        safeDiag.message,
+        502,
+        safeDiag.diagnosticCode
       );
+    } finally {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+      }
+      if (transportMode !== 'injected' && typeof transporter?.close === 'function') {
+        try {
+          transporter.close();
+        } catch (_closeErr) {
+          // Ignore transport cleanup failure
+        }
+      }
     }
 
     if (
       !info ||
       (Array.isArray(info.rejected) && info.rejected.length > 0) ||
+      (Array.isArray(info.accepted) && info.accepted.length === 0) ||
       !info.messageId
     ) {
       throw new EmailDeliveryError(

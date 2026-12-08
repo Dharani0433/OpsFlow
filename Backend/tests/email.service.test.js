@@ -6,6 +6,7 @@ import {
   buildTrustedAppUrl,
   EmailDeliveryError,
   EMAIL_ERROR_CODES,
+  SMTP_TIMEOUTS,
 } from '../src/services/email.service.js';
 
 describe('OpsFlow Shared Email Service Unit Tests (AUTH-EMAIL-001)', () => {
@@ -213,5 +214,204 @@ describe('OpsFlow Shared Email Service Unit Tests (AUTH-EMAIL-001)', () => {
       name: 'EmailDeliveryError',
       code: EMAIL_ERROR_CODES.DELIVERY_FAILED,
     });
+  });
+
+  test('configures bounded SMTP connection, greeting, and socket timeouts on Nodemailer transport', async () => {
+    const capturedConfigs = [];
+    const sendMailSpy = jest.fn().mockResolvedValue({ messageId: '<msg-smtp@opsflow.test>', rejected: [] });
+    const createTransportSpy = jest.fn((opts) => {
+      capturedConfigs.push(opts);
+      return { sendMail: sendMailSpy };
+    });
+
+    const devEmailService = createEmailService({
+      createTransportFn: createTransportSpy,
+      envConfig: {
+        NODE_ENV: 'development',
+        FRONTEND_URL: 'http://localhost:3000',
+        SMTP_HOST: 'localhost',
+        SMTP_PORT: 1025,
+        SMTP_SECURE: false,
+        EMAIL_FROM: 'OpsFlow <no-reply@opsflow.local>',
+      },
+    });
+
+    const result = await devEmailService.sendVerificationEmail({
+      to: 'dev@opsflow.local',
+      verificationUrl: 'http://localhost:3000/verify-email?token=tok-dev',
+      expiresAt: new Date(Date.now() + 86400000),
+      userName: 'Dev User',
+    });
+
+    expect(result.delivered).toBe(true);
+    expect(result.transportMode).toBe('smtp');
+    expect(capturedConfigs[0]).toMatchObject({
+      host: 'localhost',
+      port: 1025,
+      secure: false,
+      connectionTimeout: SMTP_TIMEOUTS.connectionTimeout,
+      greetingTimeout: SMTP_TIMEOUTS.greetingTimeout,
+      socketTimeout: SMTP_TIMEOUTS.socketTimeout,
+    });
+  });
+
+  test('enforces bounded send timeout and emits sanitized SMTP diagnostics for hangs/refusals/auth errors', async () => {
+    const hangingService = createEmailService({
+      sendTimeoutMs: 25,
+      transporter: {
+        sendMail: jest.fn(() => new Promise(() => {})),
+      },
+      envConfig: {
+        NODE_ENV: 'test',
+        FRONTEND_URL: 'http://localhost:3000',
+        EMAIL_FROM: 'OpsFlow <no-reply@opsflow.local>',
+      },
+    });
+
+    await expect(
+      hangingService.sendVerificationEmail({
+        to: 'hang@example.test',
+        verificationUrl: 'http://localhost:3000/verify-email?token=hangtok',
+        expiresAt: new Date(Date.now() + 86400000),
+        userName: 'Hang User',
+      })
+    ).rejects.toMatchObject({
+      name: 'EmailDeliveryError',
+      code: EMAIL_ERROR_CODES.DELIVERY_FAILED,
+      diagnosticCode: 'SMTP_TIMEOUT',
+      statusCode: 502,
+    });
+
+    const connRefusedErr = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1025 password=secret'), {
+      code: 'ECONNREFUSED',
+    });
+    const refusedService = createEmailService({
+      transporter: { sendMail: jest.fn().mockRejectedValue(connRefusedErr) },
+      envConfig: {
+        NODE_ENV: 'test',
+        FRONTEND_URL: 'http://localhost:3000',
+        EMAIL_FROM: 'OpsFlow <no-reply@opsflow.local>',
+      },
+    });
+
+    await expect(
+      refusedService.sendVerificationEmail({
+        to: 'refused@example.test',
+        verificationUrl: 'http://localhost:3000/verify-email?token=refusedtok',
+        expiresAt: new Date(Date.now() + 86400000),
+        userName: 'Refused User',
+      })
+    ).rejects.toMatchObject({
+      name: 'EmailDeliveryError',
+      code: EMAIL_ERROR_CODES.DELIVERY_FAILED,
+      diagnosticCode: 'SMTP_CONNECTION_REFUSED',
+    });
+  });
+
+  test('absorbs late sendMail rejections after timeout, closes transport, and rejects empty accepted lists', async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    const closeSpy = jest.fn();
+    let triggerLateReject;
+    try {
+      const hangingLateRejectService = createEmailService({
+        sendTimeoutMs: 15,
+        transporter: {
+          sendMail: jest.fn(
+            () =>
+              new Promise((_resolve, reject) => {
+                triggerLateReject = reject;
+              })
+          ),
+          close: closeSpy,
+        },
+        envConfig: {
+          NODE_ENV: 'test',
+          FRONTEND_URL: 'http://localhost:3000',
+          EMAIL_FROM: 'OpsFlow <no-reply@opsflow.local>',
+        },
+      });
+
+      await expect(
+        hangingLateRejectService.sendVerificationEmail({
+          to: 'late@example.test',
+          verificationUrl: 'http://localhost:3000/verify-email?token=latetok',
+          expiresAt: new Date(Date.now() + 86400000),
+          userName: 'Late Reject',
+        })
+      ).rejects.toMatchObject({
+        code: EMAIL_ERROR_CODES.DELIVERY_FAILED,
+        diagnosticCode: 'SMTP_TIMEOUT',
+      });
+
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+
+      // Fire late rejection after Promise.race has settled and yield macrotask turn
+      triggerLateReject(new Error('Late socket write after timeout pass=secret'));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+
+    const emptyAcceptedService = createEmailService({
+      transporter: {
+        sendMail: jest.fn().mockResolvedValue({
+          messageId: '<msg-empty@opsflow.test>',
+          accepted: [],
+          rejected: [],
+        }),
+      },
+      envConfig: {
+        NODE_ENV: 'test',
+        FRONTEND_URL: 'http://localhost:3000',
+        EMAIL_FROM: 'OpsFlow <no-reply@opsflow.local>',
+      },
+    });
+
+    await expect(
+      emptyAcceptedService.sendInvitationEmail({
+        to: 'nobody@example.test',
+        invitationUrl: 'http://localhost:3000/accept-invitation?token=tok',
+        expiresAt: new Date(Date.now() + 86400000),
+        organizationName: 'Northstar',
+        inviterName: 'Olivia',
+        role: 'DEVELOPER',
+      })
+    ).rejects.toMatchObject({
+      code: EMAIL_ERROR_CODES.DELIVERY_FAILED,
+    });
+
+    const throwingCloseService = createEmailService({
+      sendTimeoutMs: 15,
+      transporter: {
+        sendMail: jest.fn(() => new Promise(() => {})),
+        close: jest.fn(() => {
+          throw new Error('close failure raw=secret-socket-info');
+        }),
+      },
+      envConfig: {
+        NODE_ENV: 'test',
+        FRONTEND_URL: 'http://localhost:3000',
+        EMAIL_FROM: 'OpsFlow <no-reply@opsflow.local>',
+      },
+    });
+
+    const caughtTimeout = await throwingCloseService
+      .sendVerificationEmail({
+        to: 'closerr@example.test',
+        verificationUrl: 'http://localhost:3000/verify-email?token=closertok',
+        expiresAt: new Date(Date.now() + 86400000),
+        userName: 'Close Error',
+      })
+      .catch((err) => err);
+
+    expect(caughtTimeout).toBeInstanceOf(EmailDeliveryError);
+    expect(caughtTimeout.code).toBe(EMAIL_ERROR_CODES.DELIVERY_FAILED);
+    expect(caughtTimeout.diagnosticCode).toBe('SMTP_TIMEOUT');
+    expect(caughtTimeout.message).toMatch(/indeterminate/i);
+    expect(caughtTimeout.message).not.toContain('secret-socket-info');
   });
 });
