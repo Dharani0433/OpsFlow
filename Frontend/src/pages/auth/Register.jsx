@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import SplitAuthLayout from '../../layouts/SplitAuthLayout';
 import Icon from '../../components/common/Icon';
@@ -32,6 +32,30 @@ export default function Register() {
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
+  const [registrationDisabled, setRegistrationDisabled] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    authApi
+      .getRegistrationStatus?.()
+      .then((res) => {
+        if (active && res?.data?.publicRegistrationEnabled === false) {
+          setRegistrationDisabled(true);
+          setStatusMessage({
+            type: 'warning',
+            title: 'Public registration is currently closed',
+            message:
+              'New organization signups are disabled in this deployment. Existing members may sign in or accept an administrator invitation.',
+          });
+        }
+      })
+      .catch(() => {
+        // Keep form interactive on transient status lookup failure; POST /api/auth/register enforces server-side.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -94,12 +118,18 @@ export default function Register() {
         setErrors(mappedErrors);
       }
 
+      if (err?.code === 'REGISTRATION_DISABLED') {
+        setRegistrationDisabled(true);
+      }
+
       setStatusMessage({
-        type: err?.status === 429 ? 'warning' : 'error',
+        type: err?.status === 429 || err?.code === 'REGISTRATION_DISABLED' ? 'warning' : 'error',
         title:
           err?.code === 'RATE_LIMIT_EXCEEDED'
             ? 'Too many registration attempts'
-            : 'Registration could not be completed',
+            : err?.code === 'REGISTRATION_DISABLED'
+              ? 'Public registration is currently closed'
+              : 'Registration could not be completed',
         message: err?.message || 'Unable to complete registration. Please check your details.',
       });
     } finally {
@@ -262,7 +292,12 @@ export default function Register() {
 
           {/* Create Workspace CTA */}
           <div className="pt-2">
-            <AuthButton type="submit" loading={loading} icon="arrow_forward">
+            <AuthButton
+              type="submit"
+              loading={loading}
+              disabled={loading || registrationDisabled}
+              icon="arrow_forward"
+            >
               Create workspace
             </AuthButton>
           </div>

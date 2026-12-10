@@ -474,3 +474,15 @@ model ActivityLog {
   @@index([entityType, entityId, createdAt], map: "idx_activity_logs_entity")
   @@map("activity_logs")
 }
+
+model RateLimitEntry {
+  keyHash   String   @id @map("key_hash") @db.VarChar(64)
+  policy    String   @db.VarChar(64)
+  hits      Int      @default(0)
+  resetTime DateTime @map("reset_time") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([resetTime], map: "idx_rate_limit_entries_reset_time")
+  @@index([policy, resetTime], map: "idx_rate_limit_entries_policy_reset")
+  @@map("rate_limit_entries")
+}

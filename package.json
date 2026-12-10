@@ -1,0 +1,18 @@
+{
+  "name": "opsflow",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OpsFlow enterprise project, task, issue, and incident management platform",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "install:all": "npm --prefix Backend ci && npm --prefix Frontend ci",
+    "build:backend": "npm --prefix Backend run build",
+    "build:frontend": "npm --prefix Frontend run build",
+    "build": "npm run build:backend && npm run build:frontend",
+    "test:backend": "npm --prefix Backend test",
+    "test:frontend": "npm --prefix Frontend test"
+  }
+}

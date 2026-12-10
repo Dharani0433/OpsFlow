@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
+import { attachDatabasePool } from '@vercel/functions';
 import { env } from './env.js';
 
 const { Pool } = pg;
@@ -26,6 +27,26 @@ export const POOL_CONFIG = {
   connectionTimeoutMillis: 5000,
   statement_timeout: 10000, // 10000ms (10 seconds) statement execution timeout
 };
+
+/**
+ * Resolves bounded runtime pool options from validated environment configuration,
+ * preserving canonical local defaults while supporting smaller serverless per-instance
+ * pool sizes and extended Neon cold-wake timeouts in production.
+ */
+export function getEffectivePoolConfig(envConfig = env) {
+  return {
+    max: envConfig?.DB_POOL_MAX ?? POOL_CONFIG.max,
+    idleTimeoutMillis: envConfig?.DB_POOL_IDLE_TIMEOUT_MS ?? POOL_CONFIG.idleTimeoutMillis,
+    connectionTimeoutMillis: envConfig?.DB_CONNECT_TIMEOUT_MS ?? POOL_CONFIG.connectionTimeoutMillis,
+    statement_timeout: envConfig?.DB_STATEMENT_TIMEOUT_MS ?? POOL_CONFIG.statement_timeout,
+  };
+}
+
+let vercelPoolHook = attachDatabasePool;
+
+export function setVercelPoolHookForTesting(hookFn) {
+  vercelPoolHook = typeof hookFn === 'function' ? hookFn : attachDatabasePool;
+}
 
 let poolInstance = null;
 let adapterInstance = null;
@@ -180,8 +201,12 @@ export function getPool() {
   if (!poolInstance) {
     poolInstance = new Pool({
       connectionString: env.DATABASE_URL,
-      ...POOL_CONFIG,
+      ...getEffectivePoolConfig(env),
     });
+
+    if (process.env.VERCEL === '1' || process.env.VERCEL === 'true') {
+      vercelPoolHook(poolInstance);
+    }
 
     poolInstance.on('error', (err) => {
       // Prevent unhandled pool errors from terminating the process unexpectedly

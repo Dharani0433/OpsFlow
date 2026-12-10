@@ -1,9 +1,9 @@
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
-import { env } from './config/env.js';
+import { env, getExpressTrustProxySetting } from './config/env.js';
 import healthRoutes from './routes/health.routes.js';
-import authRoutes from './routes/auth.routes.js';
+import authRoutes, { createAuthRouter } from './routes/auth.routes.js';
 import { createBusinessRouter } from './routes/business.routes.js';
 import { createWorkspaceRouter } from './routes/workspace.routes.js';
 import { createInvitationRouter } from './routes/invitation.routes.js';
@@ -45,33 +45,44 @@ setWorkspaceMembershipResolver(resolveWorkspaceMembership);
 export function createApp(options = {}) {
   const app = express();
 
-  // Keep proxy trust explicitly disabled for current local deployment
-  app.set('trust proxy', false);
+  const resolvedTrustProxy =
+    options.trustProxy !== undefined ? options.trustProxy : getExpressTrustProxySetting(env);
+  if (resolvedTrustProxy === true) {
+    throw new TypeError('Permissive trust proxy=true is forbidden; configure false or hop count 1-5');
+  }
+  app.set('trust proxy', resolvedTrustProxy);
 
+  const limiterFactoryOptions = options.rateLimiterOptions || {};
   const registrationRateLimiter =
-    options.registrationRateLimiter || createRegistrationRateLimiter();
+    options.registrationRateLimiter || createRegistrationRateLimiter(limiterFactoryOptions);
   const verifyEmailRateLimiter =
-    options.verifyEmailRateLimiter || createVerifyEmailRateLimiter();
+    options.verifyEmailRateLimiter || createVerifyEmailRateLimiter(limiterFactoryOptions);
   const resendVerificationRateLimiter =
-    options.resendVerificationRateLimiter || createResendVerificationRateLimiter();
-  const loginRateLimiter = options.loginRateLimiter || createLoginRateLimiter();
-  const logoutRateLimiter = options.logoutRateLimiter || createLogoutRateLimiter();
+    options.resendVerificationRateLimiter ||
+    createResendVerificationRateLimiter(limiterFactoryOptions);
+  const loginRateLimiter =
+    options.loginRateLimiter || createLoginRateLimiter(limiterFactoryOptions);
+  const logoutRateLimiter =
+    options.logoutRateLimiter || createLogoutRateLimiter(limiterFactoryOptions);
   const forgotPasswordRateLimiter =
-    options.forgotPasswordRateLimiter || createForgotPasswordRateLimiter();
+    options.forgotPasswordRateLimiter || createForgotPasswordRateLimiter(limiterFactoryOptions);
   const resetPasswordRateLimiter =
-    options.resetPasswordRateLimiter || createResetPasswordRateLimiter();
+    options.resetPasswordRateLimiter || createResetPasswordRateLimiter(limiterFactoryOptions);
   const invitationPreviewRateLimiter =
-    options.invitationPreviewRateLimiter || createInvitationPreviewRateLimiter();
+    options.invitationPreviewRateLimiter ||
+    createInvitationPreviewRateLimiter(limiterFactoryOptions);
   const invitationAcceptRateLimiter =
-    options.invitationAcceptRateLimiter || createInvitationAcceptRateLimiter();
+    options.invitationAcceptRateLimiter ||
+    createInvitationAcceptRateLimiter(limiterFactoryOptions);
   const invitationManageRateLimiter =
-    options.invitationManageRateLimiter || createInvitationManageRateLimiter();
+    options.invitationManageRateLimiter ||
+    createInvitationManageRateLimiter(limiterFactoryOptions);
   const workspaceRateLimiter =
-    options.workspaceRateLimiter || createWorkspaceRateLimiter();
+    options.workspaceRateLimiter || createWorkspaceRateLimiter(limiterFactoryOptions);
   const businessApiRateLimiter =
-    options.businessApiRateLimiter || createBusinessApiRateLimiter();
+    options.businessApiRateLimiter || createBusinessApiRateLimiter(limiterFactoryOptions);
   const sessionMeRateLimiter =
-    options.sessionMeRateLimiter || createSessionMeRateLimiter();
+    options.sessionMeRateLimiter || createSessionMeRateLimiter(limiterFactoryOptions);
 
   app.locals.registrationRateLimiter = registrationRateLimiter;
   app.locals.verifyEmailRateLimiter = verifyEmailRateLimiter;
@@ -152,11 +163,21 @@ export function createApp(options = {}) {
   app.get('/api/workspaces/current', workspaceRateLimiter);
   app.post('/api/workspaces/select', workspaceRateLimiter);
 
+  app.use('/api/projects', businessApiRateLimiter);
+  app.use('/api/tasks', businessApiRateLimiter);
+  app.use('/api/analytics', businessApiRateLimiter);
   app.use('/api/team', businessApiRateLimiter);
   app.use('/api/issues', businessApiRateLimiter);
   app.use('/api/incidents', businessApiRateLimiter);
   app.use('/api/notifications', businessApiRateLimiter);
   app.use('/api/dashboards', businessApiRateLimiter);
+
+  // Prevent CDN, edge proxy, or browser caching on sensitive API responses
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
 
   // 4. Scoped JSON body parser with strict 100kb size limit
   app.use(createScopedBodyParser(express.json({ limit: '100kb' }), 'json'));
@@ -168,7 +189,13 @@ export function createApp(options = {}) {
 
   // 6. API Routes
   app.use('/api', healthRoutes);
-  app.use('/api/auth', options.authRouter || authRoutes);
+  app.use(
+    '/api/auth',
+    options.authRouter ||
+      (typeof options.isPublicRegistrationEnabledFn === 'function'
+        ? createAuthRouter({ isPublicRegistrationEnabledFn: options.isPublicRegistrationEnabledFn })
+        : authRoutes)
+  );
   app.use(
     '/api',
     options.workspaceRouter ||

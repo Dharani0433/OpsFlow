@@ -236,4 +236,51 @@ describe('OpsFlow Frontend API Client & CSRF/Cookie Handling (B10)', () => {
     assert.strictEqual(isStrictAuthTokenFormat(`${'a'.repeat(63)}\n`), false);
     assert.strictEqual(isStrictAuthTokenFormat('a'.repeat(63)), false);
   });
+
+  test('getRegistrationStatus uses same-origin /api path by default and maps REGISTRATION_DISABLED cleanly', async () => {
+    const calls = [];
+    const sameOriginClient = createApiClient({
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map([['content-type', 'application/json']]),
+          async json() {
+            return { success: true, data: { publicRegistrationEnabled: false } };
+          },
+        };
+      },
+    });
+
+    const statusRes = await sameOriginClient.getRegistrationStatus();
+    assert.strictEqual(calls[0].url, '/api/auth/registration-status');
+    assert.strictEqual(calls[0].init.method, 'GET');
+    assert.strictEqual(statusRes.data.publicRegistrationEnabled, false);
+
+    const disabledClient = createApiClient({
+      fetchImpl: async () => ({
+        ok: false,
+        status: 403,
+        headers: new Map([['content-type', 'application/json']]),
+        async json() {
+          return {
+            success: false,
+            code: 'REGISTRATION_DISABLED',
+            message: 'Public organization registration is currently disabled.',
+          };
+        },
+      }),
+    });
+
+    await assert.rejects(
+      () => disabledClient.register({ companyName: 'Test' }),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.strictEqual(err.status, 403);
+        assert.strictEqual(err.code, 'REGISTRATION_DISABLED');
+        return true;
+      }
+    );
+  });
 });

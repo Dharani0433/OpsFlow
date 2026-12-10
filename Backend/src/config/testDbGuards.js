@@ -36,8 +36,9 @@ export function loadTestEnv(customPath = null) {
     throw new Error(`Safety Violation: Test environment file at ${envPath} must explicitly define a non-empty DATABASE_URL.`);
   }
 
-  // Clear any existing database or shadow URL from process.env to prevent inheritance or fallback
+  // Clear any existing database, direct migration, or shadow URL from process.env to prevent inheritance or fallback
   delete process.env.DATABASE_URL;
+  delete process.env.DIRECT_DATABASE_URL;
   delete process.env.SHADOW_DATABASE_URL;
 
   // Apply parsed env from .env.test into process.env
