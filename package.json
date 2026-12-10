@@ -8,7 +8,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "install:all": "npm --prefix Backend ci && npm --prefix Frontend ci",
+    "install:all": "npm --prefix Backend ci --include=dev && npm --prefix Frontend ci --include=dev",
     "build:backend": "npm --prefix Backend run build",
     "build:frontend": "npm --prefix Frontend run build",
     "build": "npm run build:backend && npm run build:frontend",
