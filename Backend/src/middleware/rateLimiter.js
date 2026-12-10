@@ -1,4 +1,7 @@
 import { rateLimit, MemoryStore, ipKeyGenerator } from 'express-rate-limit';
+import { getPool } from '../config/database.js';
+import { env } from '../config/env.js';
+import { PostgresRateLimitStore } from './pgRateLimitStore.js';
 import {
   RATE_LIMIT_ERROR_RESPONSE,
   REGISTRATION_RATE_LIMIT,
@@ -47,7 +50,13 @@ const FORBIDDEN_OPTION_OVERRIDES = new Set([
   'onLimitReached',
 ]);
 
-const ALLOWED_FACTORY_OPTIONS = new Set(['store', 'logger']);
+const ALLOWED_FACTORY_OPTIONS = new Set([
+  'store',
+  'storeType',
+  'poolProvider',
+  'hashSecret',
+  'logger',
+]);
 
 /**
  * Strict static diagnostic catalog for known express-rate-limit validation/runtime codes.
@@ -259,6 +268,12 @@ function validateRateLimiterOptions(options) {
     }
   }
 
+  if (options.storeType !== undefined) {
+    if (options.storeType !== 'memory' && options.storeType !== 'postgres') {
+      throw new TypeError('Rate limiter storeType must be "memory" or "postgres"');
+    }
+  }
+
   if (options.logger !== undefined) {
     const logger = options.logger;
     if (
@@ -353,7 +368,18 @@ export function createRateLimiter(policy, options = {}) {
   const validatedPolicy = validateRateLimitPolicy(policy);
   const validatedOptions = validateRateLimiterOptions(options);
 
-  const store = validatedOptions.store ?? new MemoryStore();
+  const resolvedStoreType = validatedOptions.storeType || env.RATE_LIMIT_STORE || 'memory';
+  const store =
+    validatedOptions.store ??
+    (resolvedStoreType === 'postgres'
+      ? new PostgresRateLimitStore({
+          policyName: validatedPolicy.name,
+          windowMs: validatedPolicy.windowMs,
+          poolProvider: validatedOptions.poolProvider || getPool,
+          hashSecret: validatedOptions.hashSecret ?? env.RATE_LIMIT_HASH_SECRET,
+          requireHashSecret: env.NODE_ENV === 'production',
+        })
+      : new MemoryStore());
   const safeLogger = createSafeRateLimitLogger(validatedOptions.logger ?? console);
 
   const limiter = rateLimit({

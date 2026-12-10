@@ -252,6 +252,15 @@ export function createErrorHandler(options = {}) {
         });
       }
 
+      if (regCode === REGISTRATION_ERROR_CODES.REGISTRATION_DISABLED) {
+        return res.status(403).json({
+          success: false,
+          code: 'REGISTRATION_DISABLED',
+          message:
+            'Public organization registration is currently disabled. Please contact your administrator for an invitation.',
+        });
+      }
+
       return res.status(500).json({
         success: false,
         code: 'INTERNAL_SERVER_ERROR',

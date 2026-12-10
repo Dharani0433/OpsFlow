@@ -23,6 +23,7 @@ const trackedRecords = {
   memberships: new Set(),
   organizations: new Set(),
   users: new Set(),
+  rateLimitEntries: new Set(),
 };
 
 /**
@@ -63,6 +64,7 @@ export function getTrackedRecords() {
     memberships: Array.from(trackedRecords.memberships),
     organizations: Array.from(trackedRecords.organizations),
     users: Array.from(trackedRecords.users),
+    rateLimitEntries: Array.from(trackedRecords.rateLimitEntries),
   };
 }
 
@@ -134,6 +136,7 @@ async function collectTableCounts(prisma) {
   if (typeof prisma.task?.count === 'function') counts.tasks = await prisma.task.count();
   if (typeof prisma.projectMembership?.count === 'function') counts.projectMemberships = await prisma.projectMembership.count();
   if (typeof prisma.project?.count === 'function') counts.projects = await prisma.project.count();
+  if (typeof prisma.rateLimitEntry?.count === 'function') counts.rateLimitEntries = await prisma.rateLimitEntry.count();
 
   return counts;
 }
@@ -259,6 +262,17 @@ export async function cleanTrackedRecords(prisma) {
       trackedRecords.users.clear();
     } catch (err) {
       errors.push(`Failed to delete tracked users [${ids.join(', ')}]: ${err.message}`);
+    }
+  }
+
+  // 7. Rate limit entries (privacy-preserving key hashes)
+  if (trackedRecords.rateLimitEntries?.size > 0 && typeof prisma.rateLimitEntry?.deleteMany === 'function') {
+    const keyHashes = Array.from(trackedRecords.rateLimitEntries);
+    try {
+      await prisma.rateLimitEntry.deleteMany({ where: { keyHash: { in: keyHashes } } });
+      trackedRecords.rateLimitEntries.clear();
+    } catch (err) {
+      errors.push(`Failed to delete tracked rateLimitEntries [${keyHashes.join(', ')}]: ${err.message}`);
     }
   }
 

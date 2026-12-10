@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { env } from '../config/env.js';
+import { RegistrationError, REGISTRATION_ERROR_CODES } from '../services/registration.service.js';
 import { validateRequest } from '../middleware/validateRequest.js';
 import {
   registrationSchema,
@@ -119,10 +121,39 @@ export function createAuthRouter(dependencies = {}) {
 
   const csrfMiddleware = dependencies.csrfProtectionMiddleware || defaultRequireCsrfProtection;
   const originMiddleware = dependencies.originProtectionMiddleware || defaultRequireTrustedOrigin;
+  const isPublicRegistrationEnabledFn =
+    typeof dependencies.isPublicRegistrationEnabledFn === 'function'
+      ? dependencies.isPublicRegistrationEnabledFn
+      : () => env.PUBLIC_REGISTRATION_ENABLED !== false;
+
+  const requirePublicRegistrationEnabled = (_req, _res, next) => {
+    if (!isPublicRegistrationEnabledFn()) {
+      return next(
+        new RegistrationError(
+          REGISTRATION_ERROR_CODES.REGISTRATION_DISABLED,
+          'Public registration is disabled',
+          403
+        )
+      );
+    }
+    return next();
+  };
+
+  router.get('/registration-status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    return res.status(200).json({
+      success: true,
+      data: {
+        publicRegistrationEnabled: Boolean(isPublicRegistrationEnabledFn()),
+      },
+    });
+  });
 
   router.post(
     '/register',
     originMiddleware,
+    requirePublicRegistrationEnabled,
     validateRequest(registrationSchema, REGISTRATION_VALIDATION_POLICY),
     registerHandler
   );

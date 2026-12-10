@@ -10,7 +10,7 @@ import {
 } from './config/database.js';
 
 const PORT = env.PORT || 5000;
-const STARTUP_TIMEOUT_MS = 5000;
+const STARTUP_TIMEOUT_MS = Math.max(5000, env.DB_CONNECT_TIMEOUT_MS || 5000);
 const SHUTDOWN_FORCE_TIMEOUT_MS = 10000;
 const CLEANUP_BOUNDED_TIMEOUT_MS = 5000;
 

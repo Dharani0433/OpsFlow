@@ -66,6 +66,7 @@ async function runGuardedTestMigration() {
       'incidents',
       'notifications',
       'activity_logs',
+      'rate_limit_entries',
     ];
 
     const tablesRes = await client.query(`
@@ -92,6 +93,7 @@ async function runGuardedTestMigration() {
     const expectedMigrations = [
       '20261126183856_init_auth',
       '20261206181856_add_core_business_models',
+      '20261210051940_add_rate_limit_entries',
     ];
     if (migRes.rows.length !== expectedMigrations.length) {
       throw new Error(
@@ -122,6 +124,7 @@ async function runGuardedTestMigration() {
       'incidents',
       'notifications',
       'activity_logs',
+      'rate_limit_entries',
     ];
     for (const t of appTables) {
       const countRes = await client.query(`SELECT count(*)::int as count FROM "${t}";`);

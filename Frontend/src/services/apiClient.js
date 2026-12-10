@@ -171,6 +171,9 @@ export function createApiClient(options = {}) {
 
   return {
     request,
+    getRegistrationStatus() {
+      return request('/api/auth/registration-status', { method: 'GET' });
+    },
     register(payload) {
       return request('/api/auth/register', { method: 'POST', body: payload });
     },
