@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { jest } from '@jest/globals';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
@@ -393,6 +395,27 @@ describe('OpsFlow Phase D2: Vercel Deployment, Proxy, Rate-Limit & Registration 
         }
         await disconnectDatabase();
       }
+    });
+
+    test('configures deterministic dev-inclusive install and disables Services preset conflict in root config', () => {
+      const repoRoot = path.resolve(process.cwd(), '..');
+      const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+      const vercelCfg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'vercel.json'), 'utf8'));
+
+      expect(rootPkg.engines?.node).toBe('24.x');
+      expect(rootPkg.scripts?.['install:all']).toBe(
+        'npm --prefix Backend ci --include=dev && npm --prefix Frontend ci --include=dev'
+      );
+      expect(rootPkg.scripts?.build).toBe('npm run build:backend && npm run build:frontend');
+
+      expect(vercelCfg.framework).toBeNull();
+      expect(vercelCfg.installCommand).toBe('npm run install:all');
+      expect(vercelCfg.buildCommand).toBe('npm run build');
+      expect(vercelCfg.outputDirectory).toBe('Frontend/dist');
+      expect(vercelCfg.functions?.['api/index.js']?.maxDuration).toBe(60);
+      expect(vercelCfg.functions?.['api/index.js']?.includeFiles).toContain('argon2');
+      expect(vercelCfg.functions?.['api/index.js']?.includeFiles).toContain('node-gyp-build');
+      expect(vercelCfg.functions?.['api/index.js']?.includeFiles).toContain('.prisma/client');
     });
   });
 });
