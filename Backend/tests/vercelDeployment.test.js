@@ -10,6 +10,10 @@ import {
   disconnectDatabase,
   getPool,
   setVercelPoolHookForTesting,
+  setDatabaseQueryRunner,
+  resetDatabaseQueryRunner,
+  setShuttingDown,
+  setDraining,
 } from '../src/config/database.js';
 import { createRateLimiter } from '../src/middleware/rateLimiter.js';
 import { REGISTRATION_RATE_LIMIT } from '../src/config/rateLimit.config.js';
@@ -34,6 +38,9 @@ describe('OpsFlow Phase D2: Vercel Deployment, Proxy, Rate-Limit & Registration 
       a?.locals?.shutdownRateLimiters?.();
     }
     setVercelPoolHookForTesting(null);
+    resetDatabaseQueryRunner();
+    setShuttingDown(false);
+    setDraining(false);
     jest.clearAllMocks();
   });
 
@@ -41,37 +48,46 @@ describe('OpsFlow Phase D2: Vercel Deployment, Proxy, Rate-Limit & Registration 
     await disconnectDatabase();
   });
 
-  describe('1. Serverless Entry Point & Routing Hygiene (D2.2 & D2.1)', () => {
-    test('normalizeVercelApiRequestUrl reconstructs /api/* paths and preserves query params safely', () => {
-      expect(normalizeVercelApiRequestUrl('/api/index.js?__opsflow_path=health')).toBe('/api/health');
+  describe('1. Serverless Entry Point & Routing Hygiene (D2.2 & Hotfix)', () => {
+    test('normalizeVercelApiRequestUrl preserves direct /api/* paths, nested UUID routes, and legitimate query params', () => {
+      expect(normalizeVercelApiRequestUrl('/api/health')).toBe('/api/health');
+      expect(normalizeVercelApiRequestUrl('/api/ready')).toBe('/api/ready');
+      expect(normalizeVercelApiRequestUrl('/api/auth/registration-status?utm_source=vercel')).toBe(
+        '/api/auth/registration-status?utm_source=vercel'
+      );
       expect(
         normalizeVercelApiRequestUrl(
-          '/api/index.js?__opsflow_path=invitations/preview&token=abc123&mode=invite'
+          '/api/invitations/preview?token=abc123&mode=invite&next=%2Fworkspaces'
         )
-      ).toBe('/api/invitations/preview?token=abc123&mode=invite');
-      expect(normalizeVercelApiRequestUrl('/api/index.js?__opsflow_path=')).toBe('/api');
-      expect(normalizeVercelApiRequestUrl('/api/auth/me?foo=1')).toBe('/api/auth/me?foo=1');
-      expect(normalizeVercelApiRequestUrl('/api/index.js')).toBe('/api/index.js');
+      ).toBe('/api/invitations/preview?token=abc123&mode=invite&next=%2Fworkspaces');
+      expect(
+        normalizeVercelApiRequestUrl(
+          '/api/projects/550e8400-e29b-41d4-a716-446655440000/tasks?page=2&limit=20&status=DONE'
+        )
+      ).toBe('/api/projects/550e8400-e29b-41d4-a716-446655440000/tasks?page=2&limit=20&status=DONE');
+      expect(normalizeVercelApiRequestUrl('/api')).toBe('/api');
+      expect(normalizeVercelApiRequestUrl('')).toBe('/api');
     });
 
-    test('rejects duplicate __opsflow_path overrides, traversal/encoded segments, and unexpected rewrite params with 400 JSON', async () => {
+    test('rejects traversal, encoded slashes, non-/api paths, and client-supplied __opsflow_path overrides with 400 JSON', async () => {
       const app = trackApp(createApp());
       const handler = createVercelHandler(app);
 
-      const maliciousUrls = [
-        '/api/index.js?__opsflow_path=projects&__opsflow_path=health',
+      // URLs transmitted verbatim over HTTP/supertest without client-side sanitization
+      const wireUrls = [
+        '/api/health?__opsflow_path=projects',
+        '/api/index.js?__opsflow_path=health',
         '/api/index.js?__opsflow_path=health&__opsflow_path=projects',
         '/api/auth/me?__opsflow_path=health',
-        '/api/index.js?__opsflow_path=../auth/me',
-        '/api/index.js?__opsflow_path=auth%2F..%2Fhealth',
-        '/api/index.js?__opsflow_path=%2e%2e/secret',
-        '/api/index.js?__opsflow_path=auth\\me',
-        '/api/index.js?__opsflow_path=http://evil.example/api',
-        '/api/index.js?__opsflow_path=%E0%A4%A',
-        '/api/index.js?__opsflow_path=health\r\nInjected:1',
+        '/api/%2e%2e/secret',
+        '/api/auth%2Fme',
+        '/api/auth//me',
+        '/api/%E0%A4%A',
+        '//evil.example/api/health',
+        '/projects/health',
       ];
 
-      for (const badUrl of maliciousUrls) {
+      for (const badUrl of wireUrls) {
         const res = resolveVercelApiRequestUrl(badUrl);
         expect(res.valid).toBe(false);
 
@@ -79,35 +95,158 @@ describe('OpsFlow Phase D2: Vercel Deployment, Proxy, Rate-Limit & Registration 
         expect(httpRes.status).toBe(400);
         expect(httpRes.headers['content-type']).toContain('application/json');
         expect(httpRes.headers['cache-control']).toBe('no-store');
+        expect(httpRes.headers['pragma']).toBe('no-cache');
         expect(httpRes.body.code).toBe('INVALID_REQUEST_PATH');
+      }
+
+      // Raw Vercel incoming URLs that HTTP client libraries otherwise normalize/reject
+      const rawEdgeUrls = [
+        '/api/projects/../auth/me',
+        '/api/index.js?__opsflow_path=../auth/me',
+        '/api/auth\\me',
+        'http://evil.example/api/health',
+        '/api/health\r\nInjected:1',
+      ];
+
+      for (const rawBadUrl of rawEdgeUrls) {
+        expect(resolveVercelApiRequestUrl(rawBadUrl).valid).toBe(false);
+        let status = 0;
+        const headers = {};
+        let bodyText = '';
+        handler(
+          { url: rawBadUrl, method: 'GET', headers: {} },
+          {
+            set statusCode(code) {
+              status = code;
+            },
+            setHeader(k, v) {
+              headers[String(k).toLowerCase()] = v;
+            },
+            end(chunk) {
+              bodyText = String(chunk || '');
+            },
+          }
+        );
+        expect(status).toBe(400);
+        expect(headers['content-type']).toContain('application/json');
+        expect(headers['cache-control']).toBe('no-store');
+        expect(JSON.parse(bodyText).code).toBe('INVALID_REQUEST_PATH');
       }
     });
 
-    test('Vercel handler serves rewritten /api/health, enforces auth on protected routes, and returns JSON 404 on unknown API paths', async () => {
+    test('Vercel handler serves /api/health, /api/ready, /api/auth/registration-status, protected 401s, nested query routes, and JSON 404s', async () => {
+      setDatabaseQueryRunner(async () => [{ result: 1 }]);
       const app = trackApp(createApp());
       const handler = createVercelHandler(app);
 
-      const healthRes = await request(handler).get('/api/index.js?__opsflow_path=health');
+      const healthRes = await request(handler).get('/api/health');
       expect(healthRes.status).toBe(200);
       expect(healthRes.body.success).toBe(true);
       expect(healthRes.headers['cache-control']).toBe('no-store');
       expect(healthRes.headers['pragma']).toBe('no-cache');
 
-      // Rewritten protected routes MUST still enforce authentication middleware
-      const protectedProjectsRes = await request(handler).get('/api/index.js?__opsflow_path=projects');
+      const readyRes = await request(handler).get('/api/ready');
+      expect(readyRes.status).toBe(200);
+      expect(readyRes.body.success).toBe(true);
+      expect(readyRes.headers['cache-control']).toBe('no-store');
+
+      const regStatusClean = await request(handler).get('/api/auth/registration-status');
+      expect(regStatusClean.status).toBe(200);
+      expect(regStatusClean.body.success).toBe(true);
+      expect(typeof regStatusClean.body.data.publicRegistrationEnabled).toBe('boolean');
+      expect(regStatusClean.headers['cache-control']).toBe('no-store');
+
+      const regStatusUtm = await request(handler).get(
+        '/api/auth/registration-status?utm_source=vercel_deployment'
+      );
+      expect(regStatusUtm.status).toBe(200);
+      expect(regStatusUtm.body.success).toBe(true);
+
+      // Valid protected and nested UUID routes enforce authentication (401, not 400/404)
+      const protectedProjectsRes = await request(handler).get('/api/projects?page=1&limit=10');
       expect(protectedProjectsRes.status).toBe(401);
       expect(protectedProjectsRes.body.code).toBe('UNAUTHENTICATED');
 
-      const notFoundRes = await request(handler).get('/api/index.js?__opsflow_path=does-not-exist');
+      const protectedTasksRes = await request(handler).get(
+        '/api/projects/550e8400-e29b-41d4-a716-446655440000/tasks?status=DONE&page=2'
+      );
+      expect(protectedTasksRes.status).toBe(401);
+      expect(protectedTasksRes.body.code).toBe('UNAUTHENTICATED');
+
+      const notFoundRes = await request(handler).get('/api/does-not-exist');
       expect(notFoundRes.status).toBe(404);
       expect(notFoundRes.headers['content-type']).toContain('application/json');
+      expect(notFoundRes.headers['cache-control']).toBe('no-store');
       expect(notFoundRes.body.success).toBe(false);
 
-      const rootApiRes = await request(handler).get('/api/index.js?__opsflow_path=');
+      const rootApiRes = await request(handler).get('/api');
       expect(rootApiRes.status).toBe(404);
       expect(rootApiRes.headers['content-type']).toContain('application/json');
 
       expect(typeof vercelHandler).toBe('function');
+    });
+
+    test('preserves POST, PATCH, and DELETE methods, request bodies, auth cookies, and CSRF enforcement through Vercel handler', async () => {
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+      const loginMock = jest.fn().mockResolvedValue({
+        user: { id: 'u-1', fullName: 'Alice', email: 'alice@example.com', emailVerified: true },
+        session: { id: 'sess-1', expiresAt, rememberMe: false },
+        sessionToken: 's'.repeat(64),
+        csrfToken: 'c'.repeat(64),
+      });
+      const logoutMock = jest.fn().mockResolvedValue({ loggedOut: true });
+      const getSessionMock = jest.fn().mockResolvedValue({
+        user: { id: 'u-1', fullName: 'Alice', email: 'alice@example.com' },
+        session: { id: 'sess-1', expiresAt },
+      });
+
+      const authRouter = createAuthRouter({
+        loginUserFn: loginMock,
+        logoutSessionFn: logoutMock,
+        getAuthenticatedSessionFn: getSessionMock,
+      });
+      const app = trackApp(createApp({ authRouter }));
+      const handler = createVercelHandler(app);
+
+      // POST /api/auth/login preserves body and sets session + CSRF cookies
+      const loginRes = await request(handler)
+        .post('/api/auth/login')
+        .set('Content-Type', 'application/json')
+        .send({ email: 'alice@example.com', password: 'ValidPassword123!' });
+      expect(loginRes.status).toBe(200);
+      expect(loginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'alice@example.com', password: 'ValidPassword123!' })
+      );
+      const setCookies = loginRes.headers['set-cookie'] || [];
+      expect(setCookies.some((c) => c.includes('opsflow_sid='))).toBe(true);
+      expect(setCookies.some((c) => c.includes('opsflow_csrf='))).toBe(true);
+
+      // POST /api/auth/logout rejects missing CSRF token (403)
+      const csrfFailRes = await request(handler)
+        .post('/api/auth/logout')
+        .set('Cookie', [`opsflow_sid=${'s'.repeat(64)}`, `opsflow_csrf=${'c'.repeat(64)}`]);
+      expect(csrfFailRes.status).toBe(403);
+      expect(logoutMock).not.toHaveBeenCalled();
+
+      // POST /api/auth/logout succeeds with matching CSRF token
+      const csrfOkRes = await request(handler)
+        .post('/api/auth/logout')
+        .set('Cookie', [`opsflow_sid=${'s'.repeat(64)}`, `opsflow_csrf=${'c'.repeat(64)}`])
+        .set('X-CSRF-Token', 'c'.repeat(64));
+      expect(csrfOkRes.status).toBe(200);
+      expect(logoutMock).toHaveBeenCalledWith('sess-1');
+
+      // PATCH and DELETE methods route cleanly to their middleware/handlers (403 missing CSRF -> reaches Express router)
+      const patchRes = await request(handler)
+        .patch('/api/projects/550e8400-e29b-41d4-a716-446655440000')
+        .set('Content-Type', 'application/json')
+        .send({ name: 'Updated' });
+      expect(patchRes.status).toBe(403);
+
+      const deleteRes = await request(handler).delete(
+        '/api/projects/550e8400-e29b-41d4-a716-446655440000/members/660e8400-e29b-41d4-a716-446655440000'
+      );
+      expect(deleteRes.status).toBe(403);
     });
   });
 
@@ -416,6 +555,11 @@ describe('OpsFlow Phase D2: Vercel Deployment, Proxy, Rate-Limit & Registration 
       expect(vercelCfg.functions?.['api/index.js']?.includeFiles).toContain('argon2');
       expect(vercelCfg.functions?.['api/index.js']?.includeFiles).toContain('node-gyp-build');
       expect(vercelCfg.functions?.['api/index.js']?.includeFiles).toContain('.prisma/client');
+      expect(vercelCfg.rewrites).toEqual([
+        { source: '/api/:path*', destination: '/api/index.js' },
+        { source: '/api', destination: '/api/index.js' },
+        { source: '/((?!api(?:/|$)).*)', destination: '/index.html' },
+      ]);
     });
   });
 });
