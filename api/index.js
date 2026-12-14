@@ -1,30 +1,29 @@
 import app from '../Backend/src/app.js';
 
-const REWRITTEN_ENTRY_PATH = '/api/index.js';
-const REWRITE_PATH_PARAM = '__opsflow_path';
+const FORBIDDEN_REWRITE_PARAM = '__opsflow_path';
 const INVALID_URL_ERROR = Object.freeze({
   success: false,
   code: 'INVALID_REQUEST_PATH',
   message: 'Malformed or disallowed API request path.',
 });
 
-function hasUnsafePathSegments(subPath) {
-  if (typeof subPath !== 'string') {
+function hasUnsafePathSegments(rawPath) {
+  if (typeof rawPath !== 'string' || rawPath.length === 0) {
     return true;
   }
-  if (/[\x00-\x1f\x7f\\]/.test(subPath)) {
+  if (/[\x00-\x1f\x7f\\]/.test(rawPath)) {
     return true;
   }
-  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(subPath)) {
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(rawPath)) {
     return true;
   }
-  if (/%2f|%5c|%00/i.test(subPath)) {
+  if (/%2f|%5c|%00/i.test(rawPath)) {
     return true;
   }
 
   let decoded;
   try {
-    decoded = decodeURIComponent(subPath);
+    decoded = decodeURIComponent(rawPath);
   } catch {
     return true;
   }
@@ -44,15 +43,17 @@ function hasUnsafePathSegments(subPath) {
 }
 
 /**
- * Reconstructs and strictly validates `/api/...` URLs when Vercel's catch-all rewrite
- * routes `/api/:path*` to `/api/index.js?__opsflow_path=:path*`.
+ * Validates and preserves incoming `/api/*` request URLs routed to `/api/index.js`
+ * by Vercel rewrites (`"destination": "/api/index.js"`).
+ *
+ * Vercel preserves the original `/api/...` pathname and legitimate query parameters
+ * (such as pagination filters, tokens, or `utm_source`) in `req.url`.
  *
  * Security guarantees:
- * - Rejects duplicate `__opsflow_path` parameters (prevents client query override).
- * - Rejects client-supplied `__opsflow_path` on non-rewritten `/api/*` paths.
- * - Rejects malformed percent-encoding, backslashes, control chars, schemes, and `.`/`..` segments.
- * - Preserves all legitimate API query parameters intact.
- * - Guarantees rewritten paths remain strictly scoped under `/api`.
+ * - Enforces raw-path validation prior to URL normalization (blocking `/../`, `%2e%2e`, `%2f`, `%5c`, `//`, control chars).
+ * - Rejects protocol-relative (`//...`), cross-origin, and non-`/api` paths.
+ * - Rejects any client-supplied `__opsflow_path` query parameter (single or duplicate) to prevent route override confusion.
+ * - Preserves legitimate query parameters, UUID path parameters, HTTP methods, bodies, cookies, and CSRF headers.
  *
  * @param {string} rawUrl
  * @returns {{ valid: true, url: string } | { valid: false, reason: string }}
@@ -66,6 +67,16 @@ export function resolveVercelApiRequestUrl(rawUrl) {
     return { valid: false, reason: 'CONTROL_CHARACTERS' };
   }
 
+  if (!rawUrl.startsWith('/') || rawUrl.startsWith('//')) {
+    return { valid: false, reason: 'INVALID_RELATIVE_URL' };
+  }
+
+  const sepIdx = rawUrl.search(/[?#]/);
+  const rawPathname = sepIdx === -1 ? rawUrl : rawUrl.slice(0, sepIdx);
+  if (hasUnsafePathSegments(rawPathname)) {
+    return { valid: false, reason: 'UNSAFE_PATH' };
+  }
+
   let parsed;
   try {
     parsed = new URL(rawUrl, 'http://localhost');
@@ -73,46 +84,22 @@ export function resolveVercelApiRequestUrl(rawUrl) {
     return { valid: false, reason: 'MALFORMED_URL' };
   }
 
-  const rewriteParams = parsed.searchParams.getAll(REWRITE_PATH_PARAM);
-
-  if (parsed.pathname !== REWRITTEN_ENTRY_PATH) {
-    if (rewriteParams.length > 0) {
-      return { valid: false, reason: 'UNEXPECTED_REWRITE_PARAM' };
-    }
-    if (hasUnsafePathSegments(parsed.pathname)) {
-      return { valid: false, reason: 'UNSAFE_PATH' };
-    }
-    return { valid: true, url: `${parsed.pathname}${parsed.search}` };
+  if (parsed.pathname !== '/api' && !parsed.pathname.startsWith('/api/')) {
+    return { valid: false, reason: 'NON_API_PATH' };
   }
 
-  if (rewriteParams.length === 0) {
-    return { valid: true, url: REWRITTEN_ENTRY_PATH };
+  if (parsed.searchParams.has(FORBIDDEN_REWRITE_PARAM)) {
+    return { valid: false, reason: 'FORBIDDEN_INTERNAL_PARAM' };
   }
-
-  // Duplicate `__opsflow_path` means a client supplied a conflicting routing parameter alongside Vercel's rewrite.
-  if (rewriteParams.length > 1) {
-    return { valid: false, reason: 'DUPLICATE_REWRITE_PARAM' };
-  }
-
-  const rawSubPath = rewriteParams[0];
-  if (hasUnsafePathSegments(rawSubPath)) {
-    return { valid: false, reason: 'UNSAFE_SUBPATH' };
-  }
-
-  parsed.searchParams.delete(REWRITE_PATH_PARAM);
-
-  const normalizedSubPath = rawSubPath.replace(/^\/+/, '');
-  const reconstructedPath = normalizedSubPath ? `/api/${normalizedSubPath}` : '/api';
-  const remainingQuery = parsed.searchParams.toString();
 
   return {
     valid: true,
-    url: remainingQuery ? `${reconstructedPath}?${remainingQuery}` : reconstructedPath,
+    url: `${parsed.pathname}${parsed.search}`,
   };
 }
 
 /**
- * Backward-compatible string helper returning reconstructed path or `/api/__invalid_request_path`.
+ * Normalizes validated `/api/...` URLs or returns a sentinel invalid path.
  *
  * @param {string} rawUrl
  * @returns {string}
