@@ -416,21 +416,23 @@ export default function Register() {
               />
               <span>
                 I agree to the{' '}
-                <button
-                  type="button"
-                  onClick={() => alert('OpsFlow Terms of Service preview')}
+                <Link
+                  to="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="text-primary hover:underline font-medium focus:outline-none"
                 >
                   Terms of Service
-                </button>{' '}
+                </Link>{' '}
                 and{' '}
-                <button
-                  type="button"
-                  onClick={() => alert('OpsFlow Privacy Policy preview')}
+                <Link
+                  to="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="text-primary hover:underline font-medium focus:outline-none"
                 >
                   Privacy Policy
-                </button>
+                </Link>
                 .
               </span>
             </label>

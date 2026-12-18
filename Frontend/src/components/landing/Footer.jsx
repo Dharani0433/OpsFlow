@@ -90,14 +90,14 @@ export default function Footer() {
                 </a>
               </li>
               <li className="font-body-md text-body-md">
-                <a className="text-outline-variant hover:text-inverse-on-surface transition-colors" href="#">
+                <Link className="text-outline-variant hover:text-inverse-on-surface transition-colors" to="/privacy">
                   Privacy Policy
-                </a>
+                </Link>
               </li>
               <li className="font-body-md text-body-md">
-                <a className="text-outline-variant hover:text-inverse-on-surface transition-colors" href="#">
+                <Link className="text-outline-variant hover:text-inverse-on-surface transition-colors" to="/terms">
                   Terms of Service
-                </a>
+                </Link>
               </li>
             </ul>
           </div>

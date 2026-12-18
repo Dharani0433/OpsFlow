@@ -6,6 +6,8 @@ import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 /* Public Layout & Pages */
 import PublicLayout from './layouts/PublicLayout';
 import LandingPage from './pages/public/LandingPage';
+import PrivacyPolicy from './pages/public/PrivacyPolicy';
+import TermsOfService from './pages/public/TermsOfService';
 import NotFound from './pages/public/NotFound';
 
 /* Authentication Pages (Milestones 3, 4 & 5) */
@@ -109,6 +111,8 @@ function RouteMetadataManager() {
     // 2. Route-specific document titles
     const titles = {
       '/': 'OpsFlow — Modern Project & Incident Management',
+      '/privacy': 'Privacy Policy — OpsFlow',
+      '/terms': 'Terms of Service — OpsFlow',
       '/login': 'Sign In — OpsFlow',
       '/register': 'Register Organization — OpsFlow',
       '/verify-email': 'Verify Work Email — OpsFlow',
@@ -147,9 +151,11 @@ export default function App() {
       <WorkspaceProvider>
         <RouteMetadataManager />
         <Routes>
-          {/* Public Marketing Route */}
+          {/* Public Marketing & Legal Routes */}
           <Route element={<PublicLayout />}>
             <Route path="/" element={<LandingPage />} />
+            <Route path="/privacy" element={<PrivacyPolicy />} />
+            <Route path="/terms" element={<TermsOfService />} />
           </Route>
 
           {/* Authentication Routes (Using Dedicated Auth Layouts) */}
