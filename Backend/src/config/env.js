@@ -114,6 +114,10 @@ const envSchema = z
     SMTP_USER: optionalTrimmedString,
     SMTP_PASS: optionalTrimmedString,
     EMAIL_FROM: optionalTrimmedString,
+    EMAIL_REPLY_TO: optionalTrimmedString,
+    GOOGLE_CLIENT_ID: optionalTrimmedString,
+    GOOGLE_CLIENT_SECRET: optionalTrimmedString,
+    GOOGLE_REDIRECT_URI: optionalTrimmedString,
     VERCEL: optionalTrimmedString,
   })
   .superRefine((data, ctx) => {
@@ -221,6 +225,72 @@ const envSchema = z
           });
         }
       }
+
+      if (data.EMAIL_REPLY_TO) {
+        const replyAddr = extractEmailAddress(data.EMAIL_REPLY_TO);
+        if (!replyAddr || replyAddr.endsWith('.local')) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['EMAIL_REPLY_TO'],
+            message: 'EMAIL_REPLY_TO must specify a real email address in production',
+          });
+        }
+      }
+    }
+
+    const hasGoogleId = Boolean(data.GOOGLE_CLIENT_ID);
+    const hasGoogleSecret = Boolean(data.GOOGLE_CLIENT_SECRET);
+    if (hasGoogleId !== hasGoogleSecret) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [hasGoogleId ? 'GOOGLE_CLIENT_SECRET' : 'GOOGLE_CLIENT_ID'],
+        message: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must both be set when enabling Google Sign-In',
+      });
+    }
+
+    if (data.GOOGLE_REDIRECT_URI) {
+      try {
+        const parsedRedirect = new URL(data.GOOGLE_REDIRECT_URI);
+        if (parsedRedirect.protocol !== 'http:' && parsedRedirect.protocol !== 'https:') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['GOOGLE_REDIRECT_URI'],
+            message: 'GOOGLE_REDIRECT_URI must use HTTP or HTTPS',
+          });
+        } else if (
+          data.NODE_ENV === 'production' &&
+          parsedRedirect.hostname !== 'localhost' &&
+          parsedRedirect.hostname !== '127.0.0.1' &&
+          parsedRedirect.protocol !== 'https:'
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['GOOGLE_REDIRECT_URI'],
+            message: 'GOOGLE_REDIRECT_URI must use HTTPS in production',
+          });
+        } else if (parsedRedirect.pathname !== '/api/auth/google/callback') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['GOOGLE_REDIRECT_URI'],
+            message: 'GOOGLE_REDIRECT_URI path must be /api/auth/google/callback',
+          });
+        } else if (data.FRONTEND_URL) {
+          const frontendOrigin = new URL(data.FRONTEND_URL).origin;
+          if (parsedRedirect.origin !== frontendOrigin) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['GOOGLE_REDIRECT_URI'],
+              message: 'GOOGLE_REDIRECT_URI origin must match FRONTEND_URL',
+            });
+          }
+        }
+      } catch {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['GOOGLE_REDIRECT_URI'],
+          message: 'GOOGLE_REDIRECT_URI must be a valid URL',
+        });
+      }
     }
   });
 
@@ -274,6 +344,10 @@ export function parseEnvConfig(sourceEnv = process.env) {
         : nodeEnv === 'production'
           ? undefined
           : 'OpsFlow <no-reply@opsflow.local>',
+    EMAIL_REPLY_TO: sourceEnv.EMAIL_REPLY_TO,
+    GOOGLE_CLIENT_ID: sourceEnv.GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: sourceEnv.GOOGLE_CLIENT_SECRET,
+    GOOGLE_REDIRECT_URI: sourceEnv.GOOGLE_REDIRECT_URI,
     VERCEL: sourceEnv.VERCEL,
   };
 
@@ -304,6 +378,37 @@ export function parseEnvConfig(sourceEnv = process.env) {
   };
 
   return resolved;
+}
+
+/**
+ * Returns whether server-side Google OAuth 2.0 / OIDC is explicitly configured.
+ *
+ * @param {Record<string, unknown>} [envConfig]
+ * @returns {boolean}
+ */
+export function isGoogleAuthConfigured(envConfig = env) {
+  return Boolean(
+    typeof envConfig?.GOOGLE_CLIENT_ID === 'string' &&
+      envConfig.GOOGLE_CLIENT_ID.trim().length > 0 &&
+      typeof envConfig?.GOOGLE_CLIENT_SECRET === 'string' &&
+      envConfig.GOOGLE_CLIENT_SECRET.trim().length > 0
+  );
+}
+
+/**
+ * Resolves the canonical server-side Google OAuth callback URL matching `FRONTEND_URL`.
+ *
+ * @param {Record<string, unknown>} [envConfig]
+ * @returns {string}
+ */
+export function getGoogleRedirectUri(envConfig = env) {
+  if (typeof envConfig?.GOOGLE_REDIRECT_URI === 'string' && envConfig.GOOGLE_REDIRECT_URI.trim()) {
+    return envConfig.GOOGLE_REDIRECT_URI.trim();
+  }
+  const base = typeof envConfig?.FRONTEND_URL === 'string' && envConfig.FRONTEND_URL.trim()
+    ? envConfig.FRONTEND_URL.trim()
+    : 'http://localhost:3000';
+  return new URL('/api/auth/google/callback', base).toString();
 }
 
 export const env = parseEnvConfig(process.env);

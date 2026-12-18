@@ -45,6 +45,21 @@ import {
   resetPasswordController as defaultResetPasswordController,
   createPasswordRecoveryControllers,
 } from '../controllers/passwordRecovery.controller.js';
+import {
+  googleInvitationStartSchema,
+  GOOGLE_INVITATION_START_POLICY,
+  googleLinkPasswordSchema,
+  GOOGLE_LINK_PASSWORD_POLICY,
+  googleRegisterSchema,
+  GOOGLE_REGISTER_POLICY,
+  googleAcceptInviteSchema,
+  GOOGLE_ACCEPT_INVITE_POLICY,
+  reauthPasswordSchema,
+  REAUTH_PASSWORD_POLICY,
+  setInitialPasswordSchema,
+  SET_INITIAL_PASSWORD_POLICY,
+} from '../validators/googleAuth.validator.js';
+import { createGoogleAuthControllers } from '../controllers/googleAuth.controller.js';
 
 /**
  * Factory creating the authentication Express router.
@@ -126,6 +141,13 @@ export function createAuthRouter(dependencies = {}) {
       ? dependencies.isPublicRegistrationEnabledFn
       : () => env.PUBLIC_REGISTRATION_ENABLED !== false;
 
+  const googleControllers = createGoogleAuthControllers({
+    googleAuthService: dependencies.googleAuthService,
+    getAuthenticatedSessionFn: dependencies.getAuthenticatedSessionFn,
+    isGoogleAuthEnabledFn: dependencies.isGoogleAuthEnabledFn,
+    isPublicRegistrationEnabledFn,
+  });
+
   const requirePublicRegistrationEnabled = (_req, _res, next) => {
     if (!isPublicRegistrationEnabledFn()) {
       return next(
@@ -196,6 +218,61 @@ export function createAuthRouter(dependencies = {}) {
   router.get('/me', authenticateMiddleware, getMeHandler);
 
   router.post('/logout', csrfMiddleware, authenticateMiddleware, logoutHandler);
+
+  // Google OAuth 2.0 / OIDC & Account Sign-In Method Management (v1.2.0)
+  router.get('/google/status', googleControllers.statusController);
+  router.get('/google/start', googleControllers.startController);
+  router.get('/google/callback', googleControllers.callbackController);
+  router.post(
+    '/google/invitation/start',
+    originMiddleware,
+    validateRequest(googleInvitationStartSchema, GOOGLE_INVITATION_START_POLICY),
+    googleControllers.startInvitationController
+  );
+  router.get('/google/pending', googleControllers.getPendingController);
+  router.post('/google/pending/cancel', originMiddleware, googleControllers.cancelPendingController);
+  router.post(
+    '/google/link',
+    originMiddleware,
+    validateRequest(googleLinkPasswordSchema, GOOGLE_LINK_PASSWORD_POLICY),
+    googleControllers.completeLinkController
+  );
+  router.post(
+    '/google/register',
+    originMiddleware,
+    requirePublicRegistrationEnabled,
+    validateRequest(googleRegisterSchema, GOOGLE_REGISTER_POLICY),
+    googleControllers.completeRegisterController
+  );
+  router.post(
+    '/google/invitations/accept',
+    originMiddleware,
+    validateRequest(googleAcceptInviteSchema, GOOGLE_ACCEPT_INVITE_POLICY),
+    googleControllers.completeInviteNewUserController
+  );
+  router.post(
+    '/google/invitations/link-and-accept',
+    originMiddleware,
+    validateRequest(googleLinkPasswordSchema, GOOGLE_LINK_PASSWORD_POLICY),
+    googleControllers.completeInviteLinkAndAcceptController
+  );
+  router.delete('/google/link', csrfMiddleware, authenticateMiddleware, googleControllers.unlinkGoogleController);
+
+  router.get('/account/methods', authenticateMiddleware, googleControllers.getAccountMethodsController);
+  router.post(
+    '/reauth/password',
+    csrfMiddleware,
+    authenticateMiddleware,
+    validateRequest(reauthPasswordSchema, REAUTH_PASSWORD_POLICY),
+    googleControllers.reauthPasswordController
+  );
+  router.post(
+    '/account/password',
+    csrfMiddleware,
+    authenticateMiddleware,
+    validateRequest(setInitialPasswordSchema, SET_INITIAL_PASSWORD_POLICY),
+    googleControllers.setInitialPasswordController
+  );
 
   return router;
 }

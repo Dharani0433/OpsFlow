@@ -128,6 +128,7 @@ export function createVerificationService(dependencies = {}) {
       issued: true,
       token: rawToken,
       tokenId: createdToken.id,
+      issuedAt,
       expiresAt: createdToken.expiresAt,
       user: {
         id: user.id,
@@ -156,7 +157,7 @@ export function createVerificationService(dependencies = {}) {
    *
    * @param {{ userId: string }} input
    */
-  async function sendVerificationForUser({ userId } = {}) {
+  async function sendVerificationForUser({ userId, organizationName } = {}) {
     const issued = await issueVerificationToken({ userId });
     if (!issued.issued) {
       return { issued: false, delivered: false, reason: issued.reason };
@@ -168,6 +169,10 @@ export function createVerificationService(dependencies = {}) {
       verificationUrl,
       expiresAt: issued.expiresAt,
       userName: issued.user.fullName,
+      ...(issued.issuedAt ? { issuedAt: issued.issuedAt } : {}),
+      ...(typeof organizationName === 'string' && organizationName.trim().length > 0
+        ? { organizationName: organizationName.trim() }
+        : {}),
     });
 
     return {

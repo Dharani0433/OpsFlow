@@ -44,6 +44,26 @@ enum InvitationStatus {
   @@map("invitation_status")
 }
 
+enum OAuthProvider {
+  GOOGLE
+
+  @@map("oauth_provider")
+}
+
+enum OAuthChallengePurpose {
+  OAUTH_LOGIN
+  OAUTH_REGISTER
+  OAUTH_INVITATION
+  OAUTH_LINK_AUTHENTICATED
+  OAUTH_REAUTH
+  PENDING_LINK_EXISTING_ACCOUNT
+  PENDING_REGISTER_ORG
+  PENDING_ACCEPT_INVITE_NEW_USER
+  PENDING_LINK_FOR_INVITE
+
+  @@map("oauth_challenge_purpose")
+}
+
 enum ProjectStatus {
   PLANNED
   ACTIVE
@@ -123,15 +143,17 @@ model User {
   id              String    @id @default(uuid()) @db.Uuid
   fullName        String    @map("full_name") @db.VarChar(100)
   email           String    @unique(map: "uq_users_email") @db.VarChar(254)
-  passwordHash    String    @map("password_hash") @db.Text
+  passwordHash    String?   @map("password_hash") @db.Text
   emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relationships
-  memberships Membership[]
-  sessions    Session[]
-  authTokens  AuthToken[]
+  memberships        Membership[]
+  sessions           Session[]
+  authTokens         AuthToken[]
+  externalIdentities ExternalIdentity[]
+  oauthChallenges    OAuthChallenge[]
 
   @@map("users")
 }
@@ -196,16 +218,18 @@ model Membership {
 }
 
 model Session {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  tokenHash  String    @unique(map: "uq_sessions_token_hash") @map("token_hash") @db.VarChar(255)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
-  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
-  lastUsedAt DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  tokenHash       String    @unique(map: "uq_sessions_token_hash") @map("token_hash") @db.VarChar(255)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  lastUsedAt      DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  reauthenticatedAt DateTime? @map("reauthenticated_at") @db.Timestamptz(6)
 
   // Relationships
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  oauthChallenges OAuthChallenge[]
 
   // Indexes
   @@index([userId, expiresAt], map: "idx_sessions_user_expires")
@@ -249,6 +273,7 @@ model Invitation {
   // Relationships
   organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   invitedByMembership Membership   @relation(fields: [invitedByMembershipId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  oauthChallenges     OAuthChallenge[]
 
   // Indexes
   @@index([organizationId, status], map: "idx_invitations_org_status")
@@ -256,6 +281,58 @@ model Invitation {
   @@index([expiresAt], map: "idx_invitations_expires_at")
   @@index([invitedByMembershipId, organizationId], map: "idx_invitations_invited_by_membership")
   @@map("invitations")
+}
+
+model ExternalIdentity {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String        @map("user_id") @db.Uuid
+  provider        OAuthProvider
+  providerSubject String        @map("provider_subject") @db.VarChar(255)
+  email           String        @db.VarChar(254)
+  emailAuthority  Boolean       @default(false) @map("email_authority")
+  lastUsedAt      DateTime      @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  // Constraints & Indexes
+  @@unique([provider, providerSubject], map: "uq_external_identities_provider_subject")
+  @@unique([userId, provider], map: "uq_external_identities_user_provider")
+  @@index([email], map: "idx_external_identities_email")
+  @@map("external_identities")
+}
+
+model OAuthChallenge {
+  id               String                @id @default(uuid()) @db.Uuid
+  tokenHash        String                @unique(map: "uq_oauth_challenges_token_hash") @map("token_hash") @db.VarChar(64)
+  browserNonceHash String                @map("browser_nonce_hash") @db.VarChar(64)
+  purpose          OAuthChallengePurpose
+  codeVerifier     String?               @map("code_verifier") @db.VarChar(128)
+  nonceHash        String?               @map("nonce_hash") @db.VarChar(64)
+  redirectPath     String?               @map("redirect_path") @db.VarChar(512)
+  rememberMe       Boolean               @default(false) @map("remember_me")
+  targetUserId     String?               @map("target_user_id") @db.Uuid
+  targetSessionId  String?               @map("target_session_id") @db.Uuid
+  invitationId     String?               @map("invitation_id") @db.Uuid
+  googleSubject    String?               @map("google_subject") @db.VarChar(255)
+  googleEmail      String?               @map("google_email") @db.VarChar(254)
+  googleName       String?               @map("google_name") @db.VarChar(100)
+  emailAuthority   Boolean               @default(false) @map("email_authority")
+  expiresAt        DateTime              @map("expires_at") @db.Timestamptz(6)
+  usedAt           DateTime?             @map("used_at") @db.Timestamptz(6)
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relationships
+  targetUser    User?       @relation(fields: [targetUserId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  targetSession Session?    @relation(fields: [targetSessionId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  invitation    Invitation? @relation(fields: [invitationId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  // Indexes
+  @@index([expiresAt], map: "idx_oauth_challenges_expires_at")
+  @@index([targetUserId], map: "idx_oauth_challenges_target_user")
+  @@map("oauth_challenges")
 }
 
 // ---------------------------------------------------------------------------

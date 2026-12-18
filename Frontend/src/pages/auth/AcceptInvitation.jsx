@@ -6,6 +6,7 @@ import AuthInput from '../../components/auth/AuthInput';
 import PasswordInput from '../../components/auth/PasswordInput';
 import PasswordStrength from '../../components/auth/PasswordStrength';
 import AuthButton from '../../components/auth/AuthButton';
+import GoogleSignInButton from '../../components/auth/GoogleSignInButton';
 import AuthStatus from '../../components/auth/AuthStatus';
 import Icon from '../../components/common/Icon';
 import { useAuth } from '../../context/AuthContext';
@@ -13,6 +14,9 @@ import { authApi } from '../../services/apiClient';
 import {
   isStrictAuthTokenFormat,
   validateAcceptInvitationForm,
+  validateFullName,
+  validateLoginPassword,
+  validateTermsAgreement,
   validateInvitationToken,
 } from '../../utils/authValidation';
 
@@ -33,11 +37,19 @@ export default function AcceptInvitation() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [token] = useState(() => searchParams.get('token') || '');
-  const { user, isAuthenticated, logout } = useAuth();
+  const googleModeParam = searchParams.get('google');
+  const googleActionParam = searchParams.get('googleAction');
+  const googleErrorParam = searchParams.get('googleError');
+  const { user, isAuthenticated, refreshAuth, logout } = useAuth();
+
+  const isPendingGoogleMode = googleModeParam === 'complete' || googleActionParam === 'link';
 
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(true);
   const [previewError, setPreviewError] = useState(null);
+  const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
+  const [googlePending, setGooglePending] = useState(null);
+  const [googleRedirecting, setGoogleRedirecting] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
@@ -48,13 +60,76 @@ export default function AcceptInvitation() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
 
-  const tokenFormatError =
-    validateInvitationToken(token) ||
-    (!isStrictAuthTokenFormat(token)
-      ? 'Invalid invitation token format. Please request a new invitation.'
-      : null);
+  const tokenFormatError = isPendingGoogleMode
+    ? null
+    : validateInvitationToken(token) ||
+      (!isStrictAuthTokenFormat(token)
+        ? 'Invalid invitation token format. Please request a new invitation.'
+        : null);
 
   useEffect(() => {
+    let active = true;
+    authApi
+      .getGoogleAuthStatus?.()
+      .then((res) => {
+        if (active) setGoogleAuthEnabled(Boolean(res?.data?.googleAuthEnabled));
+      })
+      .catch(() => {
+        if (active) setGoogleAuthEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isPendingGoogleMode) {
+      let active = true;
+      setPreviewLoading(true);
+      setPreviewError(null);
+      authApi
+        .googlePending?.()
+        .then((res) => {
+          if (!active) return;
+          const data = res?.data;
+          if (!data || (data.action !== 'accept_invite' && data.action !== 'link_invite')) {
+            setPreviewError('This invitation session has expired or is invalid.');
+            return;
+          }
+          setGooglePending(data);
+          setPreview({
+            organization: { name: data.invitation?.organizationName || 'OpsFlow Workspace' },
+            role: data.invitation?.role,
+            invitedEmail: data.email,
+            invitedByName: data.invitation?.invitedByName || 'Workspace Administrator',
+            hasExistingAccount: data.action === 'link_invite',
+          });
+          if (data.suggestedFullName) {
+            setFullName(data.suggestedFullName);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setPreviewError(err?.message || 'This Google invitation session has expired.');
+        })
+        .finally(() => {
+          if (active) setPreviewLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
+    if (googleErrorParam && !token) {
+      setPreviewLoading(false);
+      setPreviewError(
+        googleErrorParam === 'invite_email_mismatch'
+          ? 'The Google account you signed in with does not match the invited email address. Please reopen your invitation link from Gmail and choose the matching Google account.'
+          : 'Unable to continue this invitation with Google. Please reopen your invitation link from Gmail.'
+      );
+      return;
+    }
+
     if (tokenFormatError) {
       setPreviewLoading(false);
       return;
@@ -80,7 +155,93 @@ export default function AcceptInvitation() {
       });
 
     return () => controller.abort();
-  }, [token, tokenFormatError]);
+  }, [isPendingGoogleMode, googleErrorParam, token, tokenFormatError]);
+
+  const handleStartGoogleInvitation = async () => {
+    if (!googleAuthEnabled || !token || googleRedirecting || loading) return;
+    setStatusError(null);
+    setGoogleRedirecting(true);
+    try {
+      const res = await authApi.googleStartInvitation(token);
+      if (res?.data?.authorizationUrl) {
+        window.location.assign(res.data.authorizationUrl);
+        return;
+      }
+      throw new Error('Missing Google authorization URL.');
+    } catch (err) {
+      setGoogleRedirecting(false);
+      setStatusError({
+        type: 'error',
+        title: 'Unable to start Google Sign-In',
+        message: err?.message || 'Unable to initiate Google invitation sign-in.',
+      });
+    }
+  };
+
+  const handleGoogleAcceptNewUser = async (e) => {
+    e.preventDefault();
+    if (loading || result) return;
+    const nameError = validateFullName(fullName);
+    const termsError = validateTermsAgreement(termsAgreed);
+    const validationErrors = {};
+    if (nameError) validationErrors.fullName = nameError;
+    if (termsError) validationErrors.termsAgreed = termsError;
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      return;
+    }
+
+    setErrors({});
+    setStatusError(null);
+    setLoading(true);
+    try {
+      const res = await authApi.googleAcceptInvite({
+        fullName: fullName.trim(),
+        acceptTerms: termsAgreed,
+      });
+      if (!res?.data?.requiresEmailVerification) {
+        await refreshAuth();
+      }
+      setResult(res?.data || { accepted: true, requiresEmailVerification: false });
+      setSearchParams({}, { replace: true });
+    } catch (err) {
+      setStatusError({
+        type: 'error',
+        title: 'Unable to accept invitation',
+        message: err?.message || 'Unable to accept invitation with Google.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleLinkAndAccept = async (e) => {
+    e.preventDefault();
+    if (loading || result) return;
+    const pwErr = validateLoginPassword(password);
+    if (pwErr) {
+      setErrors({ password: pwErr });
+      return;
+    }
+    setErrors({});
+    setStatusError(null);
+    setLoading(true);
+    try {
+      const res = await authApi.googleLinkAndAcceptInvite({ password });
+      setPassword('');
+      await refreshAuth();
+      setResult(res?.data || { accepted: true, requiresEmailVerification: false });
+      setSearchParams({}, { replace: true });
+    } catch (err) {
+      setStatusError({
+        type: 'error',
+        title: 'Unable to link Google & accept invitation',
+        message: err?.message || 'Unable to verify password and accept invitation.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleExistingUserAccept = async () => {
     if (loading || result) return;
@@ -357,7 +518,111 @@ export default function AcceptInvitation() {
             </div>
           </div>
 
-          {isAuthenticated ? (
+          {googlePending?.action === 'link_invite' ? (
+            <form onSubmit={handleGoogleLinkAndAccept} className="flex flex-col gap-4" noValidate>
+              <AuthStatus
+                type="info"
+                title="Confirm existing OpsFlow password"
+                message={`An OpsFlow account already exists for ${preview?.invitedEmail}. Enter your current password to link Google and accept this invitation.`}
+              />
+              <PasswordInput
+                label="Current OpsFlow password"
+                id="invite-google-link-password"
+                name="password"
+                placeholder="Enter your existing OpsFlow password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errors.password) setErrors((prev) => ({ ...prev, password: null }));
+                }}
+                error={errors.password}
+                required
+                autoComplete="current-password"
+              />
+              <AuthButton
+                type="submit"
+                variant="primary"
+                size="lg"
+                loading={loading}
+                className="w-full flex items-center justify-center gap-2"
+              >
+                <span>Link Google &amp; accept invitation</span>
+                <Icon name="arrow_forward" size={18} />
+              </AuthButton>
+            </form>
+          ) : googlePending?.action === 'accept_invite' ? (
+            <form onSubmit={handleGoogleAcceptNewUser} className="flex flex-col gap-4" noValidate>
+              <AuthStatus
+                type="info"
+                title="Google identity confirmed"
+                message={`Confirm your name and terms below to join ${orgName} using ${preview?.invitedEmail}.`}
+              />
+              <AuthInput
+                label="Full name"
+                id="invitation-google-fullname"
+                name="fullName"
+                type="text"
+                placeholder="Alex Morgan"
+                value={fullName}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  if (errors.fullName) setErrors((prev) => ({ ...prev, fullName: null }));
+                }}
+                error={errors.fullName}
+                leadingIcon="person"
+                required
+                autoComplete="name"
+              />
+
+              <div className="flex flex-col gap-1 mt-1">
+                <label className="flex items-start gap-2.5 cursor-pointer text-xs sm:text-sm text-on-surface-variant select-none">
+                  <input
+                    type="checkbox"
+                    checked={termsAgreed}
+                    onChange={(e) => {
+                      setTermsAgreed(e.target.checked);
+                      if (errors.termsAgreed)
+                        setErrors((prev) => ({ ...prev, termsAgreed: null }));
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded text-primary focus:ring-primary border-outline cursor-pointer"
+                  />
+                  <span className="leading-snug">
+                    I agree to the{' '}
+                    <a
+                      href="#"
+                      onClick={(e) => e.preventDefault()}
+                      className="text-primary hover:underline font-medium"
+                    >
+                      Terms of Service
+                    </a>{' '}
+                    and{' '}
+                    <a
+                      href="#"
+                      onClick={(e) => e.preventDefault()}
+                      className="text-primary hover:underline font-medium"
+                    >
+                      Privacy Policy
+                    </a>
+                    .
+                  </span>
+                </label>
+                {errors.termsAgreed && (
+                  <p className="text-xs text-error font-medium ml-6.5">{errors.termsAgreed}</p>
+                )}
+              </div>
+
+              <AuthButton
+                type="submit"
+                variant="primary"
+                size="lg"
+                loading={loading}
+                className="w-full flex items-center justify-center gap-2"
+              >
+                <span>Accept invitation</span>
+                <Icon name="arrow_forward" size={18} />
+              </AuthButton>
+            </form>
+          ) : isAuthenticated ? (
             emailMatches ? (
               <div className="flex flex-col gap-3">
                 <AuthStatus
@@ -417,6 +682,15 @@ export default function AcceptInvitation() {
                 <span>Sign in to accept invitation</span>
                 <Icon name="arrow_forward" size={18} />
               </Link>
+              {googleAuthEnabled && (
+                <GoogleSignInButton
+                  onClick={handleStartGoogleInvitation}
+                  loading={googleRedirecting}
+                  disabled={loading}
+                >
+                  Continue with Google
+                </GoogleSignInButton>
+              )}
             </div>
           ) : (
             <>
@@ -522,6 +796,26 @@ export default function AcceptInvitation() {
                   </AuthButton>
                 </div>
               </form>
+
+              {googleAuthEnabled && (
+                <div className="flex flex-col gap-3">
+                  <div className="relative flex items-center py-0.5">
+                    <div className="grow border-t border-outline-variant/50" />
+                    <span className="shrink-0 px-3 text-xs font-medium text-on-surface-variant uppercase tracking-wider">
+                      or
+                    </span>
+                    <div className="grow border-t border-outline-variant/50" />
+                  </div>
+
+                  <GoogleSignInButton
+                    onClick={handleStartGoogleInvitation}
+                    loading={googleRedirecting}
+                    disabled={loading}
+                  >
+                    Continue with Google
+                  </GoogleSignInButton>
+                </div>
+              )}
 
               <div className="w-full p-4 rounded-xl bg-surface-container-low border border-outline-variant/40 text-center flex flex-col gap-1.5">
                 <p className="text-xs text-on-surface-variant font-medium">

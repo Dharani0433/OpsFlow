@@ -175,3 +175,16 @@ export const SESSION_ME_RATE_LIMIT = Object.freeze({
   standardHeaders: 'draft-7',
   message: RATE_LIMIT_ERROR_RESPONSE,
 });
+
+/**
+ * Fixed-window rate-limit policy for Google OAuth start, callback, and pending actions:
+ * /api/auth/google/*, /api/auth/reauth/*, /api/auth/account/password — 20 req / 15 min per IP.
+ */
+export const GOOGLE_AUTH_RATE_LIMIT = Object.freeze({
+  name: 'auth-google-oauth',
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  ipv6Subnet: 56,
+  standardHeaders: 'draft-7',
+  message: RATE_LIMIT_ERROR_RESPONSE,
+});

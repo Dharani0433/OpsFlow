@@ -17,6 +17,7 @@ import {
   WORKSPACE_RATE_LIMIT,
   BUSINESS_API_RATE_LIMIT,
   SESSION_ME_RATE_LIMIT,
+  GOOGLE_AUTH_RATE_LIMIT,
 } from '../config/rateLimit.config.js';
 
 const MAX_SET_INTERVAL_MS = 2 ** 31 - 1;
@@ -514,4 +515,8 @@ export function createBusinessApiRateLimiter(options = {}) {
 
 export function createSessionMeRateLimiter(options = {}) {
   return createRateLimiter(SESSION_ME_RATE_LIMIT, options);
+}
+
+export function createGoogleAuthRateLimiter(options = {}) {
+  return createRateLimiter(GOOGLE_AUTH_RATE_LIMIT, options);
 }

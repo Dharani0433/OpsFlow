@@ -81,6 +81,7 @@ describe('OpsFlow Auth & Session Service Unit Tests (B6)', () => {
         createdAt: fixedNow,
         expiresAt: new Date(fixedNow.getTime() + SESSION_DURATION_MS.standard),
         lastUsedAt: fixedNow,
+        reauthenticatedAt: fixedNow,
       },
       select: { id: true, expiresAt: true },
     });

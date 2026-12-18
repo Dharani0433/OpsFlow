@@ -49,7 +49,7 @@ async function runGuardedTestMigration() {
   await client.connect();
 
   try {
-    // 3a. Verify the fifteen required tables exist (auth + core business)
+    // 3a. Verify the seventeen required application tables + migration metadata table exist
     const expectedTables = [
       '_prisma_migrations',
       'users',
@@ -58,6 +58,8 @@ async function runGuardedTestMigration() {
       'sessions',
       'auth_tokens',
       'invitations',
+      'external_identities',
+      'oauth_challenges',
       'projects',
       'project_memberships',
       'tasks',
@@ -94,6 +96,7 @@ async function runGuardedTestMigration() {
       '20261126183856_init_auth',
       '20261206181856_add_core_business_models',
       '20261210051940_add_rate_limit_entries',
+      '20261218164500_add_google_oauth_identities',
     ];
     if (migRes.rows.length !== expectedMigrations.length) {
       throw new Error(
@@ -116,6 +119,8 @@ async function runGuardedTestMigration() {
       'sessions',
       'auth_tokens',
       'invitations',
+      'external_identities',
+      'oauth_challenges',
       'projects',
       'project_memberships',
       'tasks',

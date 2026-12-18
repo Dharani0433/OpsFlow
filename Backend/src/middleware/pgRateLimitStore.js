@@ -223,14 +223,16 @@ export class PostgresRateLimitStore {
       Number.isSafeInteger(batchLimit) && batchLimit >= 1 ? Math.min(batchLimit, 1000) : DEFAULT_CLEANUP_BATCH_LIMIT;
     const pool = this.poolProvider();
     const res = await pool.query(
-      `DELETE FROM "rate_limit_entries"
-       WHERE "key_hash" IN (
+      `WITH expired AS (
          SELECT "key_hash"
          FROM "rate_limit_entries"
          WHERE "reset_time" <= NOW()
          LIMIT $1
          FOR UPDATE SKIP LOCKED
-       );`,
+       )
+       DELETE FROM "rate_limit_entries"
+       USING expired
+       WHERE "rate_limit_entries"."key_hash" = expired."key_hash";`,
       [safeLimit]
     );
     return Number(res?.rowCount || 0);

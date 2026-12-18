@@ -40,6 +40,22 @@ describe('OpsFlow Frontend API Client & CSRF/Cookie Handling (B10)', () => {
     assert.strictEqual(calls[1].init.credentials, 'include');
     assert.strictEqual(calls[1].init.headers['X-CSRF-Token'], 'csrf-token-value-123');
     assert.strictEqual(calls[1].init.headers['Content-Type'], 'application/json');
+
+    await client.getGoogleAuthStatus();
+    assert.strictEqual(calls[2].url, 'http://localhost:5000/api/auth/google/status');
+    assert.strictEqual(
+      client.getGoogleStartUrl({ intent: 'login', redirect: '/dashboard', rememberMe: true }),
+      'http://localhost:5000/api/auth/google/start?intent=login&redirect=%2Fdashboard&rememberMe=true'
+    );
+
+    await client.googleUnlink();
+    assert.strictEqual(calls[3].url, 'http://localhost:5000/api/auth/google/link');
+    assert.strictEqual(calls[3].init.method, 'DELETE');
+    assert.strictEqual(calls[3].init.headers['X-CSRF-Token'], 'csrf-token-value-123');
+
+    await client.setInitialPassword({ newPassword: 'Password123', confirmPassword: 'Password123' });
+    assert.strictEqual(calls[4].url, 'http://localhost:5000/api/auth/account/password');
+    assert.strictEqual(calls[4].init.headers['X-CSRF-Token'], 'csrf-token-value-123');
   });
 
   test('createApiClient maps backend validation/auth errors and network failures into ApiError', async () => {

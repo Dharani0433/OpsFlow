@@ -20,6 +20,8 @@ import {
   GENERIC_INVALID_RESET_TOKEN_MESSAGE,
 } from '../services/passwordRecovery.service.js';
 import { EmailDeliveryError } from '../services/email.service.js';
+import { GoogleAuthError, GOOGLE_AUTH_ERROR_CODES } from '../services/googleAuth.service.js';
+import { GoogleOidcError } from '../services/googleOidc.service.js';
 import { BusinessError, BUSINESS_ERROR_CODES } from '../utils/businessError.js';
 
 const ALLOWED_LOG_METHODS = new Set([
@@ -380,6 +382,60 @@ export function createErrorHandler(options = {}) {
         success: false,
         code: 'INTERNAL_SERVER_ERROR',
         message: 'Unable to process password recovery request due to an internal error.',
+      });
+    }
+
+    // 3d-ter. Handle trusted GoogleAuthError & GoogleOidcError via explicit allowlist mapping ONLY
+    if (safeInstanceOf(err, GoogleAuthError)) {
+      const gCode = safeGetProp(err, 'code');
+      const gStatusMap = {
+        [GOOGLE_AUTH_ERROR_CODES.DISABLED]: 503,
+        [GOOGLE_AUTH_ERROR_CODES.UNAUTHENTICATED]: 401,
+        [GOOGLE_AUTH_ERROR_CODES.REAUTH_REQUIRED]: 403,
+        [GOOGLE_AUTH_ERROR_CODES.CHALLENGE_INVALID]: 400,
+        [GOOGLE_AUTH_ERROR_CODES.REGISTRATION_DISABLED]: 403,
+        [GOOGLE_AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED]: 403,
+        [GOOGLE_AUTH_ERROR_CODES.INVITE_EMAIL_MISMATCH]: 403,
+        [GOOGLE_AUTH_ERROR_CODES.INVITE_INVALID]: 400,
+        [GOOGLE_AUTH_ERROR_CODES.INVALID_CREDENTIALS]: 401,
+        [GOOGLE_AUTH_ERROR_CODES.CONFLICT]: 409,
+        [GOOGLE_AUTH_ERROR_CODES.LAST_AUTH_METHOD]: 400,
+        [GOOGLE_AUTH_ERROR_CODES.FORBIDDEN]: 403,
+        [GOOGLE_AUTH_ERROR_CODES.VALIDATION_ERROR]: 400,
+        [GOOGLE_AUTH_ERROR_CODES.INTERNAL_SERVER_ERROR]: 500,
+      };
+      const status = gStatusMap[gCode] || 500;
+      const safeCode = gStatusMap[gCode] ? gCode : 'INTERNAL_SERVER_ERROR';
+      const rawMessage = safeGetProp(err, 'message');
+      const safeMessage =
+        typeof rawMessage === 'string' && rawMessage.length > 0 && status < 500
+          ? rawMessage
+          : status === 503
+            ? 'Google Sign-In is currently unavailable.'
+            : 'Unable to complete Google authentication due to an internal error.';
+
+      return res.status(status).json({
+        success: false,
+        code: safeCode,
+        message: safeMessage,
+      });
+    }
+
+    if (safeInstanceOf(err, GoogleOidcError)) {
+      const rawStatus = Number(safeGetProp(err, 'statusCode'));
+      const status = rawStatus === 503 || rawStatus === 502 || rawStatus === 403 || rawStatus === 400 ? rawStatus : 401;
+      const rawCode = safeGetProp(err, 'code');
+      const safeCode = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : 'GOOGLE_OIDC_ERROR';
+      const rawMessage = safeGetProp(err, 'message');
+      const safeMessage =
+        typeof rawMessage === 'string' && rawMessage.length > 0
+          ? rawMessage
+          : 'Google identity verification failed.';
+
+      return res.status(status).json({
+        success: false,
+        code: safeCode,
+        message: safeMessage,
       });
     }
 

@@ -550,11 +550,16 @@ export function createPasswordRecoveryService({
 
     try {
       const resetUrl = buildTrustedAppUrl('/reset-password', { token: issued.rawToken });
+      const issuedAt =
+        issued.expiresAt instanceof Date && !Number.isNaN(issued.expiresAt.getTime())
+          ? new Date(issued.expiresAt.getTime() - PASSWORD_RESET_TOKEN_TTL_MS)
+          : getCurrentTime();
       await sendPasswordResetEmail({
         to: user.email,
         resetUrl,
         expiresAt: issued.expiresAt,
         userName: user.fullName,
+        issuedAt,
       });
     } catch (emailErr) {
       // Do not expose account existence via SMTP failure responses on forgot-password

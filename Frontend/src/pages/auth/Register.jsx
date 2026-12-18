@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import SplitAuthLayout from '../../layouts/SplitAuthLayout';
 import Icon from '../../components/common/Icon';
 import AuthInput from '../../components/auth/AuthInput';
 import PasswordInput from '../../components/auth/PasswordInput';
 import PasswordStrength from '../../components/auth/PasswordStrength';
 import AuthButton from '../../components/auth/AuthButton';
+import GoogleSignInButton from '../../components/auth/GoogleSignInButton';
 import AuthStatus from '../../components/auth/AuthStatus';
+import { useAuth } from '../../context/AuthContext';
 import { authApi } from '../../services/apiClient';
 import {
   validateCompanyName,
@@ -23,6 +25,11 @@ import {
  */
 export default function Register() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { refreshAuth } = useAuth();
+  const googleCompleteParam = searchParams.get('google') === 'complete';
+  const googleErrorParam = searchParams.get('googleError');
+
   const [companyName, setCompanyName] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -33,13 +40,18 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
   const [registrationDisabled, setRegistrationDisabled] = useState(false);
+  const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
+  const [googleRedirecting, setGoogleRedirecting] = useState(false);
+  const [googlePendingData, setGooglePendingData] = useState(null);
 
   useEffect(() => {
     let active = true;
     authApi
-      .getRegistrationStatus?.()
+      .getGoogleAuthStatus?.()
       .then((res) => {
-        if (active && res?.data?.publicRegistrationEnabled === false) {
+        if (!active) return;
+        setGoogleAuthEnabled(Boolean(res?.data?.googleAuthEnabled));
+        if (res?.data?.publicRegistrationEnabled === false) {
           setRegistrationDisabled(true);
           setStatusMessage({
             type: 'warning',
@@ -50,16 +62,151 @@ export default function Register() {
         }
       })
       .catch(() => {
-        // Keep form interactive on transient status lookup failure; POST /api/auth/register enforces server-side.
+        authApi
+          .getRegistrationStatus?.()
+          .then((res) => {
+            if (active && res?.data?.publicRegistrationEnabled === false) {
+              setRegistrationDisabled(true);
+              setStatusMessage({
+                type: 'warning',
+                title: 'Public registration is currently closed',
+                message:
+                  'New organization signups are disabled in this deployment. Existing members may sign in or accept an administrator invitation.',
+              });
+            }
+          })
+          .catch(() => {});
       });
     return () => {
       active = false;
     };
   }, []);
 
+  useEffect(() => {
+    if (googleErrorParam === 'registration_disabled') {
+      setRegistrationDisabled(true);
+      setStatusMessage({
+        type: 'warning',
+        title: 'Public registration is currently closed',
+        message:
+          'New organization signups are disabled in this deployment. Existing members may sign in or accept an administrator invitation.',
+      });
+    }
+  }, [googleErrorParam]);
+
+  useEffect(() => {
+    if (!googleCompleteParam) return;
+    let active = true;
+    authApi
+      .googlePending?.()
+      .then((res) => {
+        if (!active) return;
+        if (res?.data?.action === 'register') {
+          setGooglePendingData(res.data);
+          setEmail(res.data.email || '');
+          if (res.data.suggestedFullName && !fullName) {
+            setFullName(res.data.suggestedFullName);
+          }
+          setStatusMessage({
+            type: 'info',
+            title: 'Complete workspace setup',
+            message: `Google identity verified for ${res.data.email}. Enter your organization name to create your workspace.`,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setStatusMessage({
+          type: 'warning',
+          title: 'Google registration session expired',
+          message: err?.message || 'Please start Google registration again.',
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [googleCompleteParam]);
+
+  const handleGoogleRegisterStart = () => {
+    if (!googleAuthEnabled || registrationDisabled || googleRedirecting || loading) return;
+    setGoogleRedirecting(true);
+    window.location.assign(authApi.getGoogleStartUrl({ intent: 'register' }));
+  };
+
+  const handleCancelGoogleRegister = async () => {
+    try {
+      await authApi.googleCancelPending?.();
+    } catch {
+      // Ignore cleanup errors
+    }
+    setGooglePendingData(null);
+    setEmail('');
+    setStatusMessage(null);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('google');
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setStatusMessage(null);
+
+    if (googlePendingData) {
+      const companyError = validateCompanyName(companyName);
+      const nameError = validateFullName(fullName);
+      const termsError = validateTermsAgreement(agreedToTerms);
+
+      const validationErrors = {};
+      if (companyError) validationErrors.companyName = companyError;
+      if (nameError) validationErrors.fullName = nameError;
+      if (termsError) validationErrors.terms = termsError;
+
+      if (Object.keys(validationErrors).length > 0) {
+        setErrors(validationErrors);
+        return;
+      }
+
+      setErrors({});
+      setLoading(true);
+      try {
+        const res = await authApi.googleRegister({
+          companyName: companyName.trim(),
+          fullName: fullName.trim(),
+          acceptTerms: agreedToTerms,
+        });
+
+        if (res?.data?.requiresEmailVerification) {
+          navigate('/verify-email', {
+            replace: true,
+            state: {
+              email: res?.data?.user?.email || email,
+              justRegistered: true,
+              verificationEmailSent: res?.verificationEmailSent !== false,
+            },
+          });
+          return;
+        }
+
+        await refreshAuth();
+        navigate('/select-workspace?auto=1', { replace: true });
+        return;
+      } catch (err) {
+        if (err?.code === 'REGISTRATION_DISABLED') {
+          setRegistrationDisabled(true);
+        }
+        setStatusMessage({
+          type: err?.status === 429 || err?.code === 'REGISTRATION_DISABLED' ? 'warning' : 'error',
+          title:
+            err?.code === 'REGISTRATION_DISABLED'
+              ? 'Public registration is currently closed'
+              : 'Registration could not be completed',
+          message: err?.message || 'Unable to complete registration with Google.',
+        });
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
 
     // Validate all fields
     const companyError = validateCompanyName(companyName);
@@ -210,45 +357,49 @@ export default function Register() {
             error={errors.email}
             autoComplete="email"
             required
-            disabled={loading}
+            disabled={loading || Boolean(googlePendingData)}
           />
 
-          <div>
-            <PasswordInput
-              label="Password"
-              id="register-password"
-              name="password"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (errors.password) setErrors((prev) => ({ ...prev, password: null }));
-              }}
-              placeholder="Create a strong password (8+ chars)"
-              error={errors.password}
-              autoComplete="new-password"
-              required
-              disabled={loading}
-            />
-            {/* Dynamic Passphrase Guidance */}
-            <PasswordStrength password={password} />
-          </div>
+          {!googlePendingData && (
+            <>
+              <div>
+                <PasswordInput
+                  label="Password"
+                  id="register-password"
+                  name="password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (errors.password) setErrors((prev) => ({ ...prev, password: null }));
+                  }}
+                  placeholder="Create a strong password (8+ chars)"
+                  error={errors.password}
+                  autoComplete="new-password"
+                  required
+                  disabled={loading}
+                />
+                {/* Dynamic Passphrase Guidance */}
+                <PasswordStrength password={password} />
+              </div>
 
-          <PasswordInput
-            label="Confirm password"
-            id="register-confirm-password"
-            name="confirmPassword"
-            value={confirmPassword}
-            onChange={(e) => {
-              setConfirmPassword(e.target.value);
-              if (errors.confirmPassword) setErrors((prev) => ({ ...prev, confirmPassword: null }));
-            }}
-            placeholder="Confirm your password"
-            error={errors.confirmPassword}
-            leadingIcon="refresh"
-            autoComplete="new-password"
-            required
-            disabled={loading}
-          />
+              <PasswordInput
+                label="Confirm password"
+                id="register-confirm-password"
+                name="confirmPassword"
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (errors.confirmPassword) setErrors((prev) => ({ ...prev, confirmPassword: null }));
+                }}
+                placeholder="Confirm your password"
+                error={errors.confirmPassword}
+                leadingIcon="refresh"
+                autoComplete="new-password"
+                required
+                disabled={loading}
+              />
+            </>
+          )}
 
           {/* Terms Agreement Checkbox (Unchecked by default) */}
           <div className="flex flex-col gap-1 pt-1">
@@ -301,7 +452,36 @@ export default function Register() {
               Create workspace
             </AuthButton>
           </div>
+          {googlePendingData && (
+            <button
+              type="button"
+              onClick={handleCancelGoogleRegister}
+              className="text-xs font-medium text-on-surface-variant hover:text-primary underline self-center"
+            >
+              Cancel Google registration
+            </button>
+          )}
         </form>
+
+        {!googlePendingData && googleAuthEnabled && !registrationDisabled && (
+          <div className="flex flex-col gap-3">
+            <div className="relative flex items-center py-0.5">
+              <div className="grow border-t border-outline-variant/50" />
+              <span className="shrink-0 px-3 text-xs font-medium text-on-surface-variant uppercase tracking-wider">
+                or
+              </span>
+              <div className="grow border-t border-outline-variant/50" />
+            </div>
+
+            <GoogleSignInButton
+              onClick={handleGoogleRegisterStart}
+              loading={googleRedirecting}
+              disabled={loading || registrationDisabled}
+            >
+              Continue with Google
+            </GoogleSignInButton>
+          </div>
+        )}
 
         {/* Footer Navigation Helpers */}
         <div className="flex flex-col items-center gap-3 pt-2 text-center text-sm">

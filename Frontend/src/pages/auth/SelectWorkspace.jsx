@@ -29,6 +29,7 @@ export default function SelectWorkspace() {
   const { organizationId: activeOrgId, setWorkspaceAuth, clearWorkspace } = useWorkspace();
 
   const safeRedirect = validateSafeRedirect(searchParams.get('redirect'), '/dashboard');
+  const autoSelect = searchParams.get('auto') === '1';
 
   const [workspaces, setWorkspaces] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +53,18 @@ export default function SelectWorkspace() {
     try {
       const res = await authApi.workspaces.list();
       const list = Array.isArray(res?.data?.workspaces) ? res.data.workspaces : [];
+      if (autoSelect && list.length === 1 && list[0]?.organization?.id) {
+        try {
+          const selectRes = await authApi.workspaces.select(list[0].organization.id);
+          if (selectRes?.data?.organization && selectRes?.data?.membership) {
+            setWorkspaceAuth(selectRes.data);
+            navigate(safeRedirect, { replace: true });
+            return;
+          }
+        } catch {
+          // Fall back to workspace selection list if auto-selection fails
+        }
+      }
       setWorkspaces(list);
     } catch (err) {
       if (err?.status === 401) {
@@ -64,7 +77,7 @@ export default function SelectWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated, clearWorkspace, clearAuth, navigate]);
+  }, [isAuthenticated, autoSelect, safeRedirect, setWorkspaceAuth, clearWorkspace, clearAuth, navigate]);
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
