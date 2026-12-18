@@ -588,21 +588,23 @@ export default function AcceptInvitation() {
                   />
                   <span className="leading-snug">
                     I agree to the{' '}
-                    <a
-                      href="#"
-                      onClick={(e) => e.preventDefault()}
+                    <Link
+                      to="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="text-primary hover:underline font-medium"
                     >
                       Terms of Service
-                    </a>{' '}
+                    </Link>{' '}
                     and{' '}
-                    <a
-                      href="#"
-                      onClick={(e) => e.preventDefault()}
+                    <Link
+                      to="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="text-primary hover:underline font-medium"
                     >
                       Privacy Policy
-                    </a>
+                    </Link>
                     .
                   </span>
                 </label>
@@ -760,21 +762,23 @@ export default function AcceptInvitation() {
                     />
                     <span className="leading-snug">
                       I agree to the{' '}
-                      <a
-                        href="#"
-                        onClick={(e) => e.preventDefault()}
+                      <Link
+                        to="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="text-primary hover:underline font-medium"
                       >
                         Terms of Service
-                      </a>{' '}
+                      </Link>{' '}
                       and{' '}
-                      <a
-                        href="#"
-                        onClick={(e) => e.preventDefault()}
+                      <Link
+                        to="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="text-primary hover:underline font-medium"
                       >
                         Privacy Policy
-                      </a>
+                      </Link>
                       .
                     </span>
                   </label>
