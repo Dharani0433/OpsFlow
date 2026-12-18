@@ -254,6 +254,7 @@ describe('OpsFlow Email Verification Service Unit Tests (B5)', () => {
       verificationUrl: `http://localhost:3000/verify-email?token=${rawToken}`,
       expiresAt: new Date(fixedNow.getTime() + EMAIL_VERIFICATION_TTL_MS),
       userName: 'Alice Johnson',
+      issuedAt: fixedNow,
     });
 
     await expect(service.resendVerificationEmail('alice@technova.example')).rejects.toThrow(
@@ -309,7 +310,10 @@ describe('OpsFlow Email Verification Service Unit Tests (B5)', () => {
       acceptTerms: true,
     });
 
-    expect(failingVerificationDispatch).toHaveBeenCalledWith({ userId: USER_ID });
+    expect(failingVerificationDispatch).toHaveBeenCalledWith({
+      userId: USER_ID,
+      organizationName: 'TechNova Solutions',
+    });
     expect(result.user.id).toBe(USER_ID);
     expect(result.nextAction).toBe('VERIFY_EMAIL');
     expect(result.verificationEmailSent).toBe(false);

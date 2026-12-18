@@ -19,6 +19,8 @@ const trackedRecords = {
   projects: new Set(),
   invitations: new Set(),
   authTokens: new Set(),
+  oAuthChallenges: new Set(),
+  externalIdentities: new Set(),
   sessions: new Set(),
   memberships: new Set(),
   organizations: new Set(),
@@ -60,6 +62,8 @@ export function getTrackedRecords() {
     projects: Array.from(trackedRecords.projects),
     invitations: Array.from(trackedRecords.invitations),
     authTokens: Array.from(trackedRecords.authTokens),
+    oAuthChallenges: Array.from(trackedRecords.oAuthChallenges),
+    externalIdentities: Array.from(trackedRecords.externalIdentities),
     sessions: Array.from(trackedRecords.sessions),
     memberships: Array.from(trackedRecords.memberships),
     organizations: Array.from(trackedRecords.organizations),
@@ -137,6 +141,8 @@ async function collectTableCounts(prisma) {
   if (typeof prisma.projectMembership?.count === 'function') counts.projectMemberships = await prisma.projectMembership.count();
   if (typeof prisma.project?.count === 'function') counts.projects = await prisma.project.count();
   if (typeof prisma.rateLimitEntry?.count === 'function') counts.rateLimitEntries = await prisma.rateLimitEntry.count();
+  if (typeof prisma.externalIdentity?.count === 'function') counts.externalIdentities = await prisma.externalIdentity.count();
+  if (typeof prisma.oAuthChallenge?.count === 'function') counts.oAuthChallenges = await prisma.oAuthChallenge.count();
 
   return counts;
 }
@@ -196,6 +202,28 @@ export async function cleanTrackedRecords(prisma) {
       } catch (err) {
         errors.push(`Failed to delete tracked ${key} [${ids.join(', ')}]: ${err.message}`);
       }
+    }
+  }
+
+  // 0. OAuth challenges (references users, sessions, invitations)
+  if (trackedRecords.oAuthChallenges?.size > 0 && typeof prisma.oAuthChallenge?.deleteMany === 'function') {
+    const ids = Array.from(trackedRecords.oAuthChallenges);
+    try {
+      await prisma.oAuthChallenge.deleteMany({ where: { id: { in: ids } } });
+      trackedRecords.oAuthChallenges.clear();
+    } catch (err) {
+      errors.push(`Failed to delete tracked oAuthChallenges [${ids.join(', ')}]: ${err.message}`);
+    }
+  }
+
+  // 0b. External identities (references users)
+  if (trackedRecords.externalIdentities?.size > 0 && typeof prisma.externalIdentity?.deleteMany === 'function') {
+    const ids = Array.from(trackedRecords.externalIdentities);
+    try {
+      await prisma.externalIdentity.deleteMany({ where: { id: { in: ids } } });
+      trackedRecords.externalIdentities.clear();
+    } catch (err) {
+      errors.push(`Failed to delete tracked externalIdentities [${ids.join(', ')}]: ${err.message}`);
     }
   }
 

@@ -285,6 +285,7 @@ export function createInvitationService(dependencies = {}) {
         organizationName: workspace.organization?.name || 'OpsFlow Workspace',
         inviterName: createdRecord.invitedByMembership?.user?.fullName || 'Workspace Administrator',
         role: createdRecord.role,
+        ...(createdRecord.createdAt ? { issuedAt: createdRecord.createdAt } : {}),
       });
       emailSent = true;
     } catch (_emailErr) {
@@ -875,6 +876,8 @@ export function createInvitationService(dependencies = {}) {
           verificationUrl,
           expiresAt: txResult.verification.expiresAt,
           userName: txResult.user.fullName,
+          ...(txResult.verification.issuedAt ? { issuedAt: txResult.verification.issuedAt } : {}),
+          ...(txResult.organization?.name ? { organizationName: txResult.organization.name } : {}),
         });
         verificationEmailSent = true;
       } catch (_emailErr) {

@@ -366,7 +366,9 @@ export function createIntegrationTestRunner(options = {}) {
             (SELECT count(*) FROM "incidents") as incidents,
             (SELECT count(*) FROM "notifications") as notifications,
             (SELECT count(*) FROM "activity_logs") as activity_logs,
-            (SELECT count(*) FROM "rate_limit_entries") as rate_limit_entries;
+            (SELECT count(*) FROM "rate_limit_entries") as rate_limit_entries,
+            (SELECT count(*) FROM "external_identities") as external_identities,
+            (SELECT count(*) FROM "oauth_challenges") as oauth_challenges;
         `);
 
         const preCounts = countRes.rows[0];
@@ -527,7 +529,9 @@ export function createIntegrationTestRunner(options = {}) {
             (SELECT count(*) FROM "incidents") as incidents,
             (SELECT count(*) FROM "notifications") as notifications,
             (SELECT count(*) FROM "activity_logs") as activity_logs,
-            (SELECT count(*) FROM "rate_limit_entries") as rate_limit_entries;
+            (SELECT count(*) FROM "rate_limit_entries") as rate_limit_entries,
+            (SELECT count(*) FROM "external_identities") as external_identities,
+            (SELECT count(*) FROM "oauth_challenges") as oauth_challenges;
         `);
 
         const postCounts = postCountRes.rows[0];
@@ -541,7 +545,7 @@ export function createIntegrationTestRunner(options = {}) {
         }
 
         logger.log(
-          '[Lock Runner] Post-flight check passed: all 15 application tables confirmed clean (0 rows).'
+          '[Lock Runner] Post-flight check passed: all 17 application tables confirmed clean (0 rows).'
         );
 
         // CHECK: Ensure lock was not lost during or immediately after post-flight verification

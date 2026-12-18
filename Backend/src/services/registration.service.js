@@ -393,7 +393,10 @@ export function createRegistrationService(dependencies = {}) {
 
         if (sendVerificationForUserFn) {
           try {
-            const dispatchOutcome = await sendVerificationForUserFn({ userId: result.user.id });
+            const dispatchOutcome = await sendVerificationForUserFn({
+              userId: result.user.id,
+              organizationName: result.organization?.name,
+            });
             if (dispatchOutcome && dispatchOutcome.delivered === false) {
               return { ...result, verificationEmailSent: false };
             }

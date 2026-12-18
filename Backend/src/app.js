@@ -26,6 +26,7 @@ import {
   createWorkspaceRateLimiter,
   createBusinessApiRateLimiter,
   createSessionMeRateLimiter,
+  createGoogleAuthRateLimiter,
 } from './middleware/rateLimiter.js';
 import { requireJsonContentType } from './middleware/validateRequest.js';
 
@@ -83,6 +84,8 @@ export function createApp(options = {}) {
     options.businessApiRateLimiter || createBusinessApiRateLimiter(limiterFactoryOptions);
   const sessionMeRateLimiter =
     options.sessionMeRateLimiter || createSessionMeRateLimiter(limiterFactoryOptions);
+  const googleAuthRateLimiter =
+    options.googleAuthRateLimiter || createGoogleAuthRateLimiter(limiterFactoryOptions);
 
   app.locals.registrationRateLimiter = registrationRateLimiter;
   app.locals.verifyEmailRateLimiter = verifyEmailRateLimiter;
@@ -97,6 +100,7 @@ export function createApp(options = {}) {
   app.locals.workspaceRateLimiter = workspaceRateLimiter;
   app.locals.businessApiRateLimiter = businessApiRateLimiter;
   app.locals.sessionMeRateLimiter = sessionMeRateLimiter;
+  app.locals.googleAuthRateLimiter = googleAuthRateLimiter;
   app.locals.shutdownRateLimiters = () => {
     registrationRateLimiter?.shutdown?.();
     verifyEmailRateLimiter?.shutdown?.();
@@ -111,6 +115,7 @@ export function createApp(options = {}) {
     workspaceRateLimiter?.shutdown?.();
     businessApiRateLimiter?.shutdown?.();
     sessionMeRateLimiter?.shutdown?.();
+    googleAuthRateLimiter?.shutdown?.();
   };
 
   // 1. Helmet security headers
@@ -151,6 +156,23 @@ export function createApp(options = {}) {
   app.get('/api/auth/me', sessionMeRateLimiter);
   app.post('/api/auth/forgot-password', forgotPasswordRateLimiter, requireJsonContentType());
   app.post('/api/auth/reset-password', resetPasswordRateLimiter, requireJsonContentType());
+  app.get('/api/auth/google/start', googleAuthRateLimiter);
+  app.get('/api/auth/google/callback', googleAuthRateLimiter);
+  app.get('/api/auth/google/pending', googleAuthRateLimiter);
+  app.post('/api/auth/google/invitation/start', googleAuthRateLimiter, requireJsonContentType());
+  app.post('/api/auth/google/pending/cancel', googleAuthRateLimiter, requireJsonContentType());
+  app.post('/api/auth/google/link', googleAuthRateLimiter, requireJsonContentType());
+  app.post('/api/auth/google/register', googleAuthRateLimiter, requireJsonContentType());
+  app.post('/api/auth/google/invitations/accept', googleAuthRateLimiter, requireJsonContentType());
+  app.post(
+    '/api/auth/google/invitations/link-and-accept',
+    googleAuthRateLimiter,
+    requireJsonContentType()
+  );
+  app.delete('/api/auth/google/link', googleAuthRateLimiter);
+  app.get('/api/auth/account/methods', sessionMeRateLimiter);
+  app.post('/api/auth/reauth/password', googleAuthRateLimiter, requireJsonContentType());
+  app.post('/api/auth/account/password', googleAuthRateLimiter, requireJsonContentType());
 
   app.get('/api/invitations/preview', invitationPreviewRateLimiter);
   app.post('/api/invitations/accept', invitationAcceptRateLimiter, requireJsonContentType());

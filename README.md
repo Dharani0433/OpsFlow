@@ -3,7 +3,7 @@
 Multi-tenant B2B project, task, issue, incident, team, and operational analytics platform built with React, Vite, Tailwind CSS, Express, PostgreSQL, and Prisma 7.
 
 - **Live Production URL:** [https://opsflow-virid-phi.vercel.app](https://opsflow-virid-phi.vercel.app)
-- **Baseline MVP Tag:** `v1.0.0` (preserved)
+- **Target Release:** `v1.2.0` — Google Authentication & Email Experience Update (`v1.0.0` and `v1.1.0` preserved)
 - **Public Onboarding Posture:** Closed (`PUBLIC_REGISTRATION_ENABLED=false`) on the portfolio deployment to prevent unmoderated multi-tenant abuse. Recruiter/reviewer walkthroughs use local demo seeding (`seed:demo`) or private owner-issued invitations rather than publishing privileged shared credentials.
 
 ---
@@ -13,7 +13,7 @@ Multi-tenant B2B project, task, issue, incident, team, and operational analytics
 | Layer | Deployed Platform & Configuration |
 | :--- | :--- |
 | **Frontend + API Origin** | **Vercel Hobby** single-project deployment (`https://opsflow-virid-phi.vercel.app`) serving static Vite SPA (`Frontend/dist`) and Node.js `24.x` Serverless Express handler ([api/index.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/api/index.js)) on the same HTTPS origin (`maxDuration: 60`, `TRUST_PROXY=vercel`) |
-| **Database** | **Neon PostgreSQL 18.7** (AWS Singapore) using pooled runtime role `opsflow_app` (`sslmode=verify-full`) strictly restricted to `SELECT, INSERT, UPDATE, DELETE` across the 15 application tables (`_prisma_migrations` denied with SQLSTATE `42501`) |
+| **Database** | **Neon PostgreSQL 18.7** (AWS Singapore) using pooled runtime role `opsflow_app` (`sslmode=verify-full`) strictly restricted to `SELECT, INSERT, UPDATE, DELETE` across application tables (`_prisma_migrations`, DDL, and `TRUNCATE` denied with SQLSTATE `42501`) |
 | **Distributed Rate Limiting** | PostgreSQL-backed store ([pgRateLimitStore.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/src/middleware/pgRateLimitStore.js)) using atomic `INSERT ... ON CONFLICT DO UPDATE` counters and HMAC-SHA256 hashed IP keys (`rate_limit_entries`, `draft-7` `RateLimit` headers) |
 | **Transactional Email** | Gmail SMTP (`smtp.gmail.com:465`, implicit TLS) via Nodemailer ([email.service.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/src/services/email.service.js)) with bounded timeouts (`5s` connect/greeting, `10s` socket, `15s` send) |
 
@@ -23,8 +23,8 @@ Multi-tenant B2B project, task, issue, incident, team, and operational analytics
 
 | Area | Implemented Features |
 | :--- | :--- |
-| **Database Schema** | 15 application tables + `_prisma_migrations` & 11 enums (`users`, `organizations`, `memberships`, `sessions`, `auth_tokens`, `invitations`, `projects`, `project_memberships`, `tasks`, `task_comments`, `issues`, `incidents`, `notifications`, `activity_logs`, `rate_limit_entries`) with composite cross-tenant FKs and `CHECK` constraints |
-| **Authentication & Security** | Organization registration (`PUBLIC_REGISTRATION_ENABLED` flag), email verification & replacement resend, login, `/api/auth/me`, logout, password recovery & reset (`AUTH-TOKEN-001` 64-hex, 15m TTL), transactional session revocation, Argon2id (`linux-x64` prebuilds), HttpOnly SHA-256 cookie sessions (`opsflow_sid`, `Secure`, `SameSite=Lax`), double-submit CSRF (`opsflow_csrf`), strict single-origin CORS & Origin enforcement, `Cache-Control: no-store`, Helmet headers |
+| **Database Schema** | 17 application tables + `_prisma_migrations` & 13 enums (`users`, `organizations`, `memberships`, `sessions`, `auth_tokens`, `invitations`, `projects`, `project_memberships`, `tasks`, `task_comments`, `issues`, `incidents`, `notifications`, `activity_logs`, `rate_limit_entries`, `external_identities`, `oauth_challenges`) with composite cross-tenant FKs and `CHECK` constraints |
+| **Authentication & Security** | Organization registration (`PUBLIC_REGISTRATION_ENABLED` flag), email verification & replacement resend, login, `/api/auth/me`, logout, password recovery & reset (`AUTH-TOKEN-001` 64-hex, 15m TTL), transactional session revocation, Google OAuth 2.0 / OIDC (`openid email profile`, PKCE `S256`, `state`, `nonce`, `jose` RS256 JWKS, existing-account password-proof linking, optional local password setup & `LAST_AUTH_METHOD` unlink guard), Argon2id (`linux-x64` prebuilds), HttpOnly SHA-256 cookie sessions (`opsflow_sid`, `Secure`, `SameSite=Lax`), double-submit CSRF (`opsflow_csrf`), strict single-origin CORS & Origin enforcement, `Cache-Control: no-store`, Helmet headers |
 | **Workspaces & Invitations** | PostgreSQL-backed `resolveWorkspaceMembership` wired via `setWorkspaceMembershipResolver`, `/api/workspaces`, `/api/workspaces/current`, `/api/workspaces/select`, invitation create/list/revoke/preview/new-user & authenticated accept, `SelectWorkspace` UI |
 | **Role Dashboards** | Role-scoped dashboards for `OWNER` & `PROJECT_MANAGER` (`/api/dashboards/overview`), `TEAM_LEAD` (`/api/dashboards/team-lead`), and `DEVELOPER` (`/api/dashboards/developer`) in `DashboardPage` |
 | **Projects, Tasks & Analytics** | Projects & project memberships (org-role ceiling enforced), task assignments & review state machine (`TODO` <-> `IN_PROGRESS` <-> `IN_REVIEW` -> `DONE`) with anti-self-approval and PostgreSQL `SELECT ... FOR UPDATE` row locking, task comments, activity history, Recharts analytics (`/api/analytics`) |
@@ -34,7 +34,7 @@ Multi-tenant B2B project, task, issue, incident, team, and operational analytics
 
 ## Technology Stack
 
-- **Backend:** Node.js `24.x` (ES Modules), Express 5 (`express`), Prisma 7 (`@prisma/client`, `@prisma/adapter-pg`), PostgreSQL (`pg`), Argon2id (`argon2`), Zod (`zod`), Helmet (`helmet`), CORS (`cors`), `express-rate-limit`, Nodemailer (`nodemailer`)
+- **Backend:** Node.js `24.x` (ES Modules), Express 5 (`express`), Prisma 7 (`@prisma/client`, `@prisma/adapter-pg`), PostgreSQL (`pg`), Argon2id (`argon2`), `jose` (OIDC RS256 JWKS), Zod (`zod`), Helmet (`helmet`), CORS (`cors`), `express-rate-limit`, Nodemailer (`nodemailer`)
 - **Frontend:** React 19, Vite 6, React Router 7, Tailwind CSS 3, Recharts 3
 - **Testing:** Jest 30 + Supertest 7 (`Backend` unit, API, and guarded PostgreSQL integration suites), Node native `node --test` (`Frontend` validation and API client tests)
 
@@ -71,12 +71,12 @@ Multi-tenant B2B project, task, issue, incident, team, and operational analytics
 
 ## Verified Test & Production Acceptance Summary
 
-- **Automated Verification (`865/865` tests passing across `79` suites):**
-  - Backend unit/API (`npm test`, isolated `PORT=5999`): `33` suites, `620` tests passed.
-  - Protected PostgreSQL integration (`npm run test:integration` against `opsflow_test`): `31` suites, `176` tests passed (with 15-table post-flight cleanup verified).
+- **v1.2.0 Automated Verification (`883/883` tests passing across `82` suites):**
+  - Backend unit/API (`npm test`): `35` suites, `636` tests passed.
+  - Protected PostgreSQL integration (`npm run test:integration` against `opsflow_test`): `32` suites, `178` tests passed (with 17-table post-flight cleanup verified).
   - Frontend (`npm test`): `15` suites, `69` tests passed.
-  - Clean isolated `NODE_ENV=production` install (`npm ci --include=dev`), Prisma Client v7.10.1 generation, Vite production build, and local Vercel routing simulation passed.
-- **Live Cloud Acceptance (`https://opsflow-virid-phi.vercel.app`):**
+  - Vite production build (`710` modules), Prisma validation, and `3/3` Ethereal email delivery passed; local Google OAuth runtime & visual UI checks on `/login` and `/register` (`1440x900` & `390x844`) plus owner-assisted local browser acceptance passed.
+- **v1.1.0 Live Cloud Baseline (`https://opsflow-virid-phi.vercel.app`, `865/865` tests):**
   - Verified `/api/health`, `/api/ready`, `/api/auth/registration-status`, restored `PUBLIC_REGISTRATION_ENABLED=false` (`403 REGISTRATION_DISABLED`), JSON `404` unknown API responses, `400 INVALID_REQUEST_PATH` override protection, and `200` SPA routes + static Vite bundles.
   - Verified live Gmail SMTP delivery for synthetic organization registrations, resend replacement token invalidation, password recovery (`200` reset, `401` old-password rejection, `401` pre-reset session revocation, `200` new-password login), and employee invitations (`PROJECT_MANAGER`, `TEAM_LEAD`, `DEVELOPER`, `REVOKED`, and cross-workspace invite).
   - Verified `HttpOnly`/`Secure`/`SameSite=Lax` cookies, CSRF/Origin `403` enforcement, logout session revocation (`401`), PostgreSQL `RateLimit` headers, Owner project/task/comment/self-approval-reject/issue/incident/notification/dashboard/analytics flows, cross-tenant `403`/`404` isolation, multi-workspace switching (`OWNER` <-> `PROJECT_MANAGER`), and live membership suspension (`403 FORBIDDEN`).
@@ -114,8 +114,8 @@ Both files are gitignored; copy from examples and fill in local credentials:
 
 ### Production Cloud Deployment (Vercel + Neon + Gmail SMTP)
 
-- Required Vercel Production variables: `NODE_ENV=production`, `FRONTEND_URL=https://opsflow-virid-phi.vercel.app`, pooled runtime `DATABASE_URL` (`opsflow_app` with `?sslmode=verify-full`), `RATE_LIMIT_STORE=postgres`, 64-char `RATE_LIMIT_HASH_SECRET`, `TRUST_PROXY=vercel`, `PUBLIC_REGISTRATION_ENABLED=false`, `DB_POOL_MAX=3`, `DB_CONNECT_TIMEOUT_MS=10000`, `DB_STATEMENT_TIMEOUT_MS=10000`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS`, and matching `EMAIL_FROM`.
-- Never place `DIRECT_DATABASE_URL`, `SHADOW_DATABASE_URL`, owner credentials, or secrets into Vercel runtime variables or `VITE_*` client variables.
+- Required Vercel Production variables: `NODE_ENV=production`, `FRONTEND_URL=https://opsflow-virid-phi.vercel.app`, pooled runtime `DATABASE_URL` (`opsflow_app` with `?sslmode=verify-full`), `RATE_LIMIT_STORE=postgres`, 64-char `RATE_LIMIT_HASH_SECRET`, `TRUST_PROXY=vercel`, `PUBLIC_REGISTRATION_ENABLED=false`, `DB_POOL_MAX=3`, `DB_CONNECT_TIMEOUT_MS=10000`, `DB_STATEMENT_TIMEOUT_MS=10000`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, optional `EMAIL_REPLY_TO`, and optional paired `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://opsflow-virid-phi.vercel.app/api/auth/google/callback`.
+- Never place `DIRECT_DATABASE_URL`, `SHADOW_DATABASE_URL`, owner credentials, `GOOGLE_CLIENT_SECRET`, or secrets into Vercel client (`VITE_*`) variables or Git.
 
 ---
 
@@ -209,7 +209,7 @@ Demo accounts (local dev only; never hardcode passwords in repo files):
 
 ## Known Limitations & Deployment Risk Register
 
-- **Gmail SMTP inbox deliverability & email UX backlog (deferred to future release):** Consumer `@gmail.com` SMTP (`smtp.gmail.com:465`) successfully delivered live verification, recovery, and invitation emails, but Gmail initially placed messages in Spam due to lack of custom-domain SPF/DKIM/DMARC alignment. Live acceptance also identified an email UX improvement backlog item (intentionally deferred without altering this release): add distinct descriptive subjects (preventing Gmail conversation grouping across replacement tokens), clearer account and organization identification, explicit-timezone request generation and expiry timestamps, prominent warnings that only the latest replacement token remains valid, and consistent templates across flows. Use a verified custom domain with an HTTPS transactional email API (e.g., Resend/Postmark/Brevo) before high-volume onboarding.
+- **Gmail SMTP inbox deliverability & email UX posture:** Consumer `@gmail.com` SMTP (`smtp.gmail.com:465`) delivers verification, recovery, and invitation emails (`SPF`, `DKIM`, and `DMARC` pass for `opsflow0433@gmail.com`), though Spam vs. Inbox placement for free `@gmail.com` senders is not guaranteed across all recipients without a verified custom domain. v1.2.0 upgrades all authentication and invitation templates with distinct subjects + reference codes (`X-Entity-Ref-ID`), recipient/workspace context, `IST`/`UTC` timestamps, and replacement-token warnings (these help distinguish messages but do not guarantee separate Gmail conversation threads or Inbox placement). Use a verified custom domain with an HTTPS transactional email API (e.g., Resend/Postmark/Brevo) before high-volume onboarding.
 - **Unresolved `prisma` / `effect` advisory:** `@prisma/client` / `prisma` pulls `effect@3.20.0` (`GHSA-7589-6fvf-x4pw`), tracked in the risk register. Do **not** run `npm audit fix --force` (downgrades Prisma and breaks `prisma.config.ts`).
 - **Sibling Neon database `PUBLIC CONNECT` visibility:** Within `opsflow_prod`, `PUBLIC` privileges (`CONNECT`, `TEMPORARY`, schema `USAGE`) were revoked; however, `opsflow_app` retains cluster-default `PUBLIC CONNECT` visibility on sibling Neon databases (`neondb`, `postgres`, `template1`), which remain untouched.
 - **Channel binding in `pg`:** Runtime TLS 1.3 certificate and hostname verification (`sslmode=verify-full`) is enforced; strict SCRAM channel-binding negotiation via `pg` depends on driver support rather than URI parameter parsing alone.

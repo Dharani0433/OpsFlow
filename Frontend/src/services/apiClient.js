@@ -198,6 +198,56 @@ export function createApiClient(options = {}) {
     resetPassword(payload) {
       return request('/api/auth/reset-password', { method: 'POST', body: payload });
     },
+    getGoogleAuthStatus(optionsArg = {}) {
+      return request('/api/auth/google/status', { method: 'GET', ...optionsArg });
+    },
+    getGoogleStartUrl({ intent = 'login', redirect = '/select-workspace', rememberMe = false } = {}) {
+      const qs = buildQueryString({
+        intent,
+        redirect,
+        ...(rememberMe ? { rememberMe: 'true' } : {}),
+      });
+      return `${baseUrl}/api/auth/google/start${qs}`;
+    },
+    googleStartInvitation(invitationToken) {
+      return request('/api/auth/google/invitation/start', {
+        method: 'POST',
+        body: { invitationToken },
+      });
+    },
+    googlePending(optionsArg = {}) {
+      return request('/api/auth/google/pending', { method: 'GET', ...optionsArg });
+    },
+    googleCancelPending() {
+      return request('/api/auth/google/pending/cancel', { method: 'POST', body: {} });
+    },
+    googleLink(payload) {
+      return request('/api/auth/google/link', { method: 'POST', body: payload });
+    },
+    googleUnlink() {
+      return request('/api/auth/google/link', { method: 'DELETE', body: {} });
+    },
+    googleRegister(payload) {
+      return request('/api/auth/google/register', { method: 'POST', body: payload });
+    },
+    googleAcceptInvite(payload) {
+      return request('/api/auth/google/invitations/accept', { method: 'POST', body: payload });
+    },
+    googleLinkAndAcceptInvite(payload) {
+      return request('/api/auth/google/invitations/link-and-accept', {
+        method: 'POST',
+        body: payload,
+      });
+    },
+    getAccountMethods(optionsArg = {}) {
+      return request('/api/auth/account/methods', { method: 'GET', ...optionsArg });
+    },
+    reauthPassword(password) {
+      return request('/api/auth/reauth/password', { method: 'POST', body: { password } });
+    },
+    setInitialPassword(payload) {
+      return request('/api/auth/account/password', { method: 'POST', body: payload });
+    },
     workspaces: {
       list(optionsArg = {}) {
         return request('/api/workspaces', { method: 'GET', ...optionsArg });

@@ -111,8 +111,9 @@ export function createAuthService(dependencies = {}) {
       );
     }
 
-    // Perform Argon2id verification even when user is missing to reduce email-existence timing differences
-    if (!user) {
+    // Perform Argon2id verification even when user is missing or Google-only (passwordHash === null)
+    // to reduce account-existence and auth-method timing differences.
+    if (!user || typeof user.passwordHash !== 'string' || user.passwordHash.length === 0) {
       try {
         await verifyPasswordFn(DUMMY_ARGON2_HASH, password);
       } catch (_ignore) {
@@ -178,8 +179,12 @@ export function createAuthService(dependencies = {}) {
           },
         });
 
-        // If password changed or account disappeared while acquiring lock, fail closed
-        if (!freshUser || freshUser.passwordHash !== user.passwordHash) {
+        // If password changed/removed or account disappeared while acquiring lock, fail closed
+        if (
+          !freshUser ||
+          typeof freshUser.passwordHash !== 'string' ||
+          freshUser.passwordHash !== user.passwordHash
+        ) {
           throw new AuthError(
             AUTH_ERROR_CODES.INVALID_CREDENTIALS,
             'Invalid email or password.',
@@ -208,6 +213,7 @@ export function createAuthService(dependencies = {}) {
             createdAt: now,
             expiresAt,
             lastUsedAt: now,
+            reauthenticatedAt: now,
           },
           select: {
             id: true,

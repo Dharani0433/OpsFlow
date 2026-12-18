@@ -414,4 +414,94 @@ describe('OpsFlow Shared Email Service Unit Tests (AUTH-EMAIL-001)', () => {
     expect(caughtTimeout.message).toMatch(/indeterminate/i);
     expect(caughtTimeout.message).not.toContain('secret-socket-info');
   });
+
+  test('renders distinguishable subjects without PII, IST/UTC timestamps, replyTo, X-Entity-Ref-ID, context block, and replacement warnings', async () => {
+    const sentMessages = [];
+    const mockTransporter = {
+      sendMail: jest.fn(async (msg) => {
+        sentMessages.push(msg);
+        return { messageId: `<v120-${sentMessages.length}@opsflow.test>`, accepted: [msg.to], rejected: [] };
+      }),
+    };
+
+    const emailService = createEmailService({
+      transporter: mockTransporter,
+      envConfig: {
+        NODE_ENV: 'production',
+        FRONTEND_URL: 'https://opsflow-virid-phi.vercel.app',
+        SMTP_HOST: 'smtp.gmail.com',
+        SMTP_PORT: 465,
+        SMTP_SECURE: true,
+        SMTP_USER: 'opsflow0433@gmail.com',
+        SMTP_PASS: 'unused-with-injected-transporter',
+        EMAIL_FROM: 'OpsFlow <opsflow0433@gmail.com>',
+        EMAIL_REPLY_TO: 'OpsFlow Support <opsflow0433@gmail.com>',
+      },
+    });
+
+    const issuedAt = new Date('2026-12-18T16:45:00.000Z'); // 22:15:00 IST
+    const verifyExpires = new Date('2026-12-19T16:45:00.000Z');
+    const resetExpires = new Date('2026-12-18T17:00:00.000Z');
+
+    await emailService.sendVerificationEmail({
+      to: 'sensitive.user@acme.test',
+      verificationUrl: 'https://opsflow-virid-phi.vercel.app/verify-email?token=' + 'a'.repeat(64),
+      expiresAt: verifyExpires,
+      issuedAt,
+      userName: 'Alice',
+      organizationName: 'Acme Confidential Org',
+      requestRef: 'ab12cd',
+    });
+
+    await emailService.sendPasswordResetEmail({
+      to: 'sensitive.user@acme.test',
+      resetUrl: 'https://opsflow-virid-phi.vercel.app/reset-password?token=' + 'b'.repeat(64),
+      expiresAt: resetExpires,
+      issuedAt,
+      userName: 'Alice',
+      requestRef: 'ef3490',
+    });
+
+    await emailService.sendInvitationEmail({
+      to: 'invitee@acme.test',
+      invitationUrl: 'https://opsflow-virid-phi.vercel.app/accept-invitation?token=' + 'c'.repeat(64),
+      expiresAt: verifyExpires,
+      issuedAt,
+      organizationName: 'Acme Confidential Org',
+      inviterName: 'Olivia Owner',
+      role: 'PROJECT_MANAGER',
+      requestRef: '778899',
+    });
+
+    // Verification checks
+    expect(sentMessages[0].replyTo).toBe('OpsFlow Support <opsflow0433@gmail.com>');
+    expect(sentMessages[0].headers['X-Entity-Ref-ID']).toBe('opsflow-verify-ab12cd');
+    expect(sentMessages[0].subject).toContain('[AB12CD]');
+    expect(sentMessages[0].subject).not.toContain('sensitive.user@acme.test');
+    expect(sentMessages[0].subject).not.toContain('Acme Confidential Org');
+    expect(sentMessages[0].html).toContain('sensitive.user@acme.test');
+    expect(sentMessages[0].html).toContain('Acme Confidential Org');
+    expect(sentMessages[0].html).toContain('IST');
+    expect(sentMessages[0].html).toContain('UTC');
+    expect(sentMessages[0].html).toMatch(/Previous verification links are invalidated immediately/i);
+    expect(sentMessages[0].text).toContain('Workspace: Acme Confidential Org');
+
+    // Password reset checks
+    expect(sentMessages[1].headers['X-Entity-Ref-ID']).toBe('opsflow-reset-ef3490');
+    expect(sentMessages[1].subject).toContain('[EF3490]');
+    expect(sentMessages[1].subject).not.toContain('sensitive.user@acme.test');
+    expect(sentMessages[1].html).toMatch(/signs out all existing sessions/i);
+    expect(sentMessages[1].text).toMatch(/Requested: .*IST.*UTC/);
+    expect(sentMessages[1].text).toMatch(/Expires: .*IST.*UTC/);
+
+    // Invitation checks
+    expect(sentMessages[2].headers['X-Entity-Ref-ID']).toBe('opsflow-invite-778899');
+    expect(sentMessages[2].subject).toContain('[778899]');
+    expect(sentMessages[2].subject).not.toContain('Acme Confidential Org');
+    expect(sentMessages[2].subject).not.toContain('invitee@acme.test');
+    expect(sentMessages[2].html).toContain('PROJECT_MANAGER');
+    expect(sentMessages[2].html).toContain('Olivia Owner');
+    expect(sentMessages[2].html).toMatch(/only the active replacement invitation link remains valid/i);
+    expect(sentMessages[2].text).toContain('Invited Account: invitee@acme.test');
+  });
 });

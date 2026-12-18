@@ -137,18 +137,18 @@ describe('User Model Constraint & Integrity Integration Tests (Milestone B3.8.5)
     expect(nullEmailError).not.toBeNull();
     expect(nullEmailError.message).toMatch(/null value in column "email"|23502|not-null constraint/i);
 
-    // NULL password_hash
-    let nullHashError = null;
-    try {
-      await prisma.$executeRaw`
-        INSERT INTO "users" ("id", "full_name", "email", "password_hash", "created_at", "updated_at")
-        VALUES (${id}::uuid, 'Valid Name', ${validEmail}, NULL, NOW(), NOW());
-      `;
-    } catch (err) {
-      nullHashError = err;
-    }
-    expect(nullHashError).not.toBeNull();
-    expect(nullHashError.message).toMatch(/null value in column "password_hash"|23502|not-null constraint/i);
+    // Nullable password_hash is permitted (v1.2.0 supports Google-only accounts without stored dummy passwords)
+    const googleOnlyId = crypto.randomUUID();
+    await prisma.$executeRaw`
+      INSERT INTO "users" ("id", "full_name", "email", "password_hash", "created_at", "updated_at")
+      VALUES (${googleOnlyId}::uuid, 'Google Only User', ${validEmail}, NULL, NOW(), NOW());
+    `;
+    trackRecord('users', googleOnlyId);
+    const createdGoogleOnly = await prisma.user.findUnique({
+      where: { id: googleOnlyId },
+      select: { id: true, passwordHash: true },
+    });
+    expect(createdGoogleOnly).toEqual({ id: googleOnlyId, passwordHash: null });
   });
 
   test('values exceeding existing VARCHAR limits are rejected (22001 / string truncation)', async () => {

@@ -1349,5 +1349,91 @@ describe('Password Recovery Token Lifecycle Service (Unit Tests — B7.3)', () =
       expect(state.authTokens.get(emailVerifyId).revokedAt).toBeNull();
       expect(state.sessions.get(activeSessionId).revokedAt).toEqual(tReset);
     });
+
+    test('supports Google-only accounts (passwordHash null) safely without auto-verifying email and revokes active Google sessions on reset', async () => {
+      const t0 = new Date('2026-12-18T10:00:00.000Z');
+      const tReset = new Date('2026-12-18T10:05:00.000Z');
+      const rawToken = makeHexToken('e');
+      const unverifiedToken = makeHexToken('d');
+      const activeSessionId = '33333333-3333-4333-8333-333333333333';
+      const unverifiedUserId = '99999999-9999-4999-8999-999999999999';
+
+      const { prisma, state } = createPrismaDouble({
+        users: [
+          [
+            USER_ID,
+            {
+              id: USER_ID,
+              email: 'google.verified@gmail.com',
+              fullName: 'Google Verified',
+              passwordHash: null,
+              emailVerifiedAt: t0,
+            },
+          ],
+          [
+            unverifiedUserId,
+            {
+              id: unverifiedUserId,
+              email: 'google.external@outlook.com',
+              fullName: 'Google External',
+              passwordHash: null,
+              emailVerifiedAt: null,
+            },
+          ],
+        ],
+        sessions: [
+          [
+            activeSessionId,
+            {
+              id: activeSessionId,
+              userId: USER_ID,
+              expiresAt: new Date(t0.getTime() + 3_600_000),
+              revokedAt: null,
+            },
+          ],
+        ],
+      });
+
+      const revokeAllUserSessions = jest.fn(async (uid, opts) =>
+        opts.tx.session.updateMany({
+          where: { userId: uid, revokedAt: null },
+          data: { revokedAt: opts.revokedAt },
+        })
+      );
+      const sendPasswordResetEmail = jest.fn(async () => ({ delivered: true }));
+      let tokCounter = 0;
+      const service = createPasswordRecoveryService({
+        prisma,
+        generateToken: () => (tokCounter++ === 0 ? rawToken : unverifiedToken),
+        hashToken: deterministicSha256,
+        hashPassword: async () => '$argon2id$set-via-recovery',
+        sendPasswordResetEmail,
+        revokeAllUserSessions,
+        now: () => tReset,
+      });
+
+      // Forgot password for Google-only verified account returns uniform { accepted: true }
+      await expect(service.requestPasswordReset('google.verified@gmail.com')).resolves.toEqual({
+        accepted: true,
+      });
+      // Forgot password for Google-only unverified external account also works uniformly
+      await expect(service.requestPasswordReset('google.external@outlook.com')).resolves.toEqual({
+        accepted: true,
+      });
+
+      // Resetting unverified Google-only account sets passwordHash but NEVER auto-verifies emailVerifiedAt
+      await expect(
+        service.resetPassword({ token: unverifiedToken, newPassword: 'RecoveryPassword123!' })
+      ).resolves.toEqual({ reset: true, revokedSessionsCount: 0 });
+      expect(state.users.get(unverifiedUserId).passwordHash).toBe('$argon2id$set-via-recovery');
+      expect(state.users.get(unverifiedUserId).emailVerifiedAt).toBeNull();
+
+      // Resetting verified Google-only account sets passwordHash and revokes active Google session
+      await expect(
+        service.resetPassword({ token: rawToken, newPassword: 'RecoveryPassword123!' })
+      ).resolves.toEqual({ reset: true, revokedSessionsCount: 1 });
+      expect(state.users.get(USER_ID).passwordHash).toBe('$argon2id$set-via-recovery');
+      expect(state.sessions.get(activeSessionId).revokedAt).toEqual(tReset);
+    });
   });
 });

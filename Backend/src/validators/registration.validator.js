@@ -238,7 +238,7 @@ export function requiredStringField(requiredMessage, typeMessage) {
   });
 }
 
-const companyNameSchema = requiredStringField(
+export const companyNameSchema = requiredStringField(
   REGISTRATION_VALIDATION_MESSAGES.companyNameRequired,
   REGISTRATION_VALIDATION_MESSAGES.companyNameType
 )
@@ -264,7 +264,7 @@ const companyNameSchema = requiredStringField(
   })
   .transform((val) => val.trim());
 
-const fullNameSchema = requiredStringField(
+export const fullNameSchema = requiredStringField(
   REGISTRATION_VALIDATION_MESSAGES.fullNameRequired,
   REGISTRATION_VALIDATION_MESSAGES.fullNameType
 )
@@ -348,7 +348,7 @@ const confirmPasswordSchema = requiredStringField(
   }
 });
 
-const acceptTermsSchema = z.literal(true, {
+export const acceptTermsSchema = z.literal(true, {
   error: REGISTRATION_VALIDATION_MESSAGES.acceptTermsRequired,
 });
 
