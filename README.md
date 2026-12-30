@@ -1,218 +1,498 @@
 # OpsFlow
 
-Multi-tenant B2B project, task, issue, incident, team, and operational analytics platform built with React, Vite, Tailwind CSS, Express, PostgreSQL, and Prisma 7.
+**A multi-tenant project and operations management platform for teams to organize workspaces, manage projects, track tasks, coordinate teams, resolve issues, and monitor operational progress.**
 
-- **Live Production URL:** [https://opsflow-virid-phi.vercel.app](https://opsflow-virid-phi.vercel.app)
-- **Target Release:** `v1.2.0` — Google Authentication & Email Experience Update (`v1.0.0` and `v1.1.0` preserved)
-- **Public Onboarding Posture:** Closed (`PUBLIC_REGISTRATION_ENABLED=false`) on the portfolio deployment to prevent unmoderated multi-tenant abuse. Recruiter/reviewer walkthroughs use local demo seeding (`seed:demo`) or private owner-issued invitations rather than publishing privileged shared credentials.
+Built with React, Node.js, Express, PostgreSQL, and Prisma.
 
----
-
-## Production Architecture
-
-| Layer | Deployed Platform & Configuration |
-| :--- | :--- |
-| **Frontend + API Origin** | **Vercel Hobby** single-project deployment (`https://opsflow-virid-phi.vercel.app`) serving static Vite SPA (`Frontend/dist`) and Node.js `24.x` Serverless Express handler ([api/index.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/api/index.js)) on the same HTTPS origin (`maxDuration: 60`, `TRUST_PROXY=vercel`) |
-| **Database** | **Neon PostgreSQL 18.7** (AWS Singapore) using pooled runtime role `opsflow_app` (`sslmode=verify-full`) strictly restricted to `SELECT, INSERT, UPDATE, DELETE` across application tables (`_prisma_migrations`, DDL, and `TRUNCATE` denied with SQLSTATE `42501`) |
-| **Distributed Rate Limiting** | PostgreSQL-backed store ([pgRateLimitStore.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/src/middleware/pgRateLimitStore.js)) using atomic `INSERT ... ON CONFLICT DO UPDATE` counters and HMAC-SHA256 hashed IP keys (`rate_limit_entries`, `draft-7` `RateLimit` headers) |
-| **Transactional Email** | Gmail SMTP (`smtp.gmail.com:465`, implicit TLS) via Nodemailer ([email.service.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/src/services/email.service.js)) with bounded timeouts (`5s` connect/greeting, `10s` socket, `15s` send) |
+\<p align="center">   \<a href="[https://opsflow-virid-phi.vercel.app/](https://opsflow-virid-phi.vercel.app/)">     \<strong>Live Application\</strong>   \</a>   \&nbsp; | \&nbsp;   \<a href="[https://github.com/Dharani0433/OpsFlow](https://github.com/Dharani0433/OpsFlow)">     \<strong>GitHub Repository\</strong>   \</a> \</p>
 
 ---
 
-## Implemented Modules
+## Overview
 
-| Area | Implemented Features |
-| :--- | :--- |
-| **Database Schema** | 17 application tables + `_prisma_migrations` & 13 enums (`users`, `organizations`, `memberships`, `sessions`, `auth_tokens`, `invitations`, `projects`, `project_memberships`, `tasks`, `task_comments`, `issues`, `incidents`, `notifications`, `activity_logs`, `rate_limit_entries`, `external_identities`, `oauth_challenges`) with composite cross-tenant FKs and `CHECK` constraints |
-| **Authentication & Security** | Organization registration (`PUBLIC_REGISTRATION_ENABLED` flag), email verification & replacement resend, login, `/api/auth/me`, logout, password recovery & reset (`AUTH-TOKEN-001` 64-hex, 15m TTL), transactional session revocation, Google OAuth 2.0 / OIDC (`openid email profile`, PKCE `S256`, `state`, `nonce`, `jose` RS256 JWKS, existing-account password-proof linking, optional local password setup & `LAST_AUTH_METHOD` unlink guard), Argon2id (`linux-x64` prebuilds), HttpOnly SHA-256 cookie sessions (`opsflow_sid`, `Secure`, `SameSite=Lax`), double-submit CSRF (`opsflow_csrf`), strict single-origin CORS & Origin enforcement, `Cache-Control: no-store`, Helmet headers |
-| **Workspaces & Invitations** | PostgreSQL-backed `resolveWorkspaceMembership` wired via `setWorkspaceMembershipResolver`, `/api/workspaces`, `/api/workspaces/current`, `/api/workspaces/select`, invitation create/list/revoke/preview/new-user & authenticated accept, `SelectWorkspace` UI |
-| **Role Dashboards** | Role-scoped dashboards for `OWNER` & `PROJECT_MANAGER` (`/api/dashboards/overview`), `TEAM_LEAD` (`/api/dashboards/team-lead`), and `DEVELOPER` (`/api/dashboards/developer`) in `DashboardPage` |
-| **Projects, Tasks & Analytics** | Projects & project memberships (org-role ceiling enforced), task assignments & review state machine (`TODO` <-> `IN_PROGRESS` <-> `IN_REVIEW` -> `DONE`) with anti-self-approval and PostgreSQL `SELECT ... FOR UPDATE` row locking, task comments, activity history, Recharts analytics (`/api/analytics`) |
-| **Team, Issues, Incidents & Notifications** | Team roster listing, role hierarchy updates & suspension (`/api/team/members*`), issue tracking (`/api/issues*`), incident management (`/api/incidents*`), persisted notifications & unread count badge (`/api/notifications*`) |
+OpsFlow is a full-stack, multi-tenant operations management application designed to help organizations coordinate their teams and manage their daily workflows from a centralized workspace.
+
+The application provides role-based access, workspace management, project and task workflows, team coordination, issue tracking, incident management, notifications, and operational analytics.
+
+Each organization operates within its own workspace, with access controlled by assigned roles and permissions.
+
+**Current deployment information**
+
+- Latest release: `v1.2.0`
+- Deployment platform: Vercel
+- Deployment status: Ready
+- Database: Neon PostgreSQL
+- Public registration: Currently disabled
+- Application URL: [https://opsflow-virid-phi.vercel.app/](https://opsflow-virid-phi.vercel.app/)
+
+## Application Screenshots
+
+### Login
+![OpsFlow Login](docs/screenshots/login-1280x720.png)
+
+### Workspace Registration
+![OpsFlow Registration](docs/screenshots/register-1280x720.png)
+
+### Dashboard
+![OpsFlow Dashboard](docs/screenshots/dashboard-empty.webp)
+
+
+
+**Note:** The dashboard screenshot currently represents an empty workspace. No project or task records have been created in this workspace, so the dashboard metrics and analytics have no populated data to display.
+
+---
+
+## Key Features
+
+### 1. Authentication and Account Management
+
+- User authentication and session management.
+- Email verification.
+- Password recovery and reset.
+- Google OAuth 2.0 / OpenID Connect integration.
+- Secure HTTP-only session cookies.
+- CSRF protection and origin validation.
+- Session revocation and account security controls.
+
+### 2. Multi-Tenant Workspace Management
+
+- Organization-based workspaces.
+- Workspace membership management.
+- Multiple workspace support.
+- Workspace switching.
+- Invitation-based onboarding.
+- Role-based workspace access.
+
+### 3. Role-Based Access Control
+
+OpsFlow supports four primary roles:
+
+| Role            | Responsibility                            |
+| --------------- | ----------------------------------------- |
+| OWNER           | Organization and workspace administration |
+| PROJECT_MANAGER | Project and team coordination             |
+| TEAM_LEAD       | Team-level task and workflow management   |
+| DEVELOPER       | Assigned project and task execution       |
+
+Each role receives permissions according to its responsibilities.
+
+### 4. Project and Task Management
+
+- Project creation and management.
+- Project membership management.
+- Task assignment and tracking.
+- Task status management.
+- Task comments and activity history.
+- Task review and approval workflow.
+- Role-based task permissions.
+
+### 5. Team Management
+
+- Team member management.
+- Role hierarchy management.
+- Membership suspension.
+- Workspace-level team coordination.
+
+### 6. Issue and Incident Management
+
+- Issue tracking.
+- Incident reporting and management.
+- Status tracking.
+- Organization-scoped issue and incident access.
+
+### 7. Notifications
+
+- Persistent notifications.
+- Unread notification count.
+- Notification management.
+- Activity-related updates.
+
+### 8. Operational Analytics
+
+- Project progress overview.
+- Task completion metrics.
+- Task status distribution.
+- Organization and project-level analytics.
+
+Analytics depend on available project and task records. An empty workspace will display empty metrics until data is added.
 
 ---
 
 ## Technology Stack
 
-- **Backend:** Node.js `24.x` (ES Modules), Express 5 (`express`), Prisma 7 (`@prisma/client`, `@prisma/adapter-pg`), PostgreSQL (`pg`), Argon2id (`argon2`), `jose` (OIDC RS256 JWKS), Zod (`zod`), Helmet (`helmet`), CORS (`cors`), `express-rate-limit`, Nodemailer (`nodemailer`)
-- **Frontend:** React 19, Vite 6, React Router 7, Tailwind CSS 3, Recharts 3
-- **Testing:** Jest 30 + Supertest 7 (`Backend` unit, API, and guarded PostgreSQL integration suites), Node native `node --test` (`Frontend` validation and API client tests)
+### Frontend
+
+- React 19
+- Vite 6
+- JavaScript
+- React Router 7
+- Tailwind CSS 3
+- Recharts 3
+
+### Backend
+
+- Node.js 24
+- Express 5
+- REST APIs
+- Prisma ORM 7
+- PostgreSQL
+- Zod
+- Nodemailer
+
+### Authentication and Security
+
+- Argon2id password hashing
+- Google OAuth 2.0 / OIDC
+- Secure HTTP-only cookies
+- CSRF protection
+- Helmet security headers
+- CORS and origin validation
+- Role-based authorization
+
+### Database and Deployment
+
+- PostgreSQL
+- Neon Database
+- Vercel
+- Git and GitHub
+
+### Testing
+
+- Jest
+- Supertest
+- Node.js native test runner
+- PostgreSQL integration testing
 
 ---
 
-## Architecture & Tenant Isolation
+## System Architecture
 
-1. **Same-Origin Request Pipeline (`vercel.json`, `api/index.js`, `Backend/src/app.js`):**
-   - `vercel.json` disables Services preset auto-detection (`"framework": null`), serves `Frontend/dist`, and rewrites `/api` and `/api/*` directly to `/api/index.js` without injecting query override parameters.
-   - `api/index.js` validates raw pathnames prior to URL normalization, blocks client-supplied `__opsflow_path` parameters (`400 INVALID_REQUEST_PATH`), and delegates to Express without calling `app.listen()`.
-   - Protected business and workspace endpoints enforce `authenticateSession` (`opsflow_sid` HttpOnly cookie) -> `requireWorkspaceAccess` (`opsflow_csrf` double-submit CSRF + UUID `X-Organization-Id` verified against active PostgreSQL membership) -> Zod allowlist validation -> transactional Prisma services.
-2. **Database & Email Integrity:**
-   - Composite foreign keys (`(id, organization_id)` and `(task_id, project_id, organization_id)`) enforce tenant boundaries inside PostgreSQL.
-   - Row-level locking (`SELECT ... FOR UPDATE`) serializes concurrent task transitions, token consumption, and authentication checks.
-   - `email.service.js` validates links strictly against configured `FRONTEND_URL` and escapes all user-controlled HTML fields.
+The application follows a frontend-backend architecture.
+
+```text
+                  User
+                   |
+                   v
+            React Frontend
+              (Vite SPA)
+                   |
+                   v
+             REST API
+             (Express)
+                   |
+          Authentication
+          Workspace Access
+          Request Validation
+                   |
+                   v
+             Prisma ORM
+                   |
+                   v
+             PostgreSQL
+             (Neon DB)
+
+                   |
+                   v
+             Email Service
+               (SMTP)
+```
+
+### Architecture Highlights
+
+- React frontend communicates with the Express backend through REST APIs.
+- Express handles authentication, authorization, request validation, and business logic.
+- Prisma ORM manages database operations.
+- PostgreSQL stores application and workspace data.
+- Tenant-scoped database relationships help maintain organization-level data isolation.
+- Email services support account verification, password recovery, and invitations.
 
 ---
 
 ## Role Permissions
 
-| Capability | `OWNER` | `PROJECT_MANAGER` | `TEAM_LEAD` | `DEVELOPER` |
-| :--- | :---: | :---: | :---: | :---: |
-| **Role Dashboard** | Org Overview (`/api/dashboards/overview`) | PM Overview (`/api/dashboards/overview`) | Squad Dashboard (`/api/dashboards/team-lead`) | My Work (`/api/dashboards/developer`) |
-| **View/Manage Projects** | All org projects | Assigned projects | Assigned projects | Assigned projects |
-| **Create / Edit / Archive Projects** | Yes | Yes (assigned) | No (`403`) | No (`403`) |
-| **Assign / Remove Project Members** | Yes (up to `OWNER` rank) | Yes (cannot exceed org role) | No (`403`) | No (`403`) |
-| **Create / Edit Tasks** | Yes | Yes | Yes (assigned projects) | No (`403`) |
-| **Approve `IN_REVIEW` -> `DONE`** | Yes (non-self) | Yes (non-self) | Yes (non-self) | No (`403`) |
-| **Team Role Updates / Suspension** | All non-Owner roles (except self) | `TEAM_LEAD` / `DEVELOPER` (cannot promote to PM/Owner) | No (`403`) | No (`403`) |
-| **Analytics (`/api/analytics`)** | Organization-wide | Assigned projects | Assigned projects | No (`403`) |
-| **Issues, Incidents & Notifications** | Yes (tenant-scoped) | Yes (tenant-scoped) | Yes (tenant-scoped) | Yes (assigned/reported) |
+| Capability                | OWNER             | PROJECT_MANAGER   | TEAM_LEAD         | DEVELOPER         |
+| ------------------------- | ----------------- | ----------------- | ----------------- | ----------------- |
+| Organization management   | Yes               | No                | No                | No                |
+| Project management        | All projects      | Assigned projects | Assigned projects | Assigned projects |
+| Task creation and editing | Yes               | Yes               | Assigned projects | No                |
+| Task approval             | Yes               | Yes               | Yes               | No                |
+| Team role management      | Yes               | Limited           | No                | No                |
+| Analytics                 | Organization-wide | Assigned projects | Assigned projects | No                |
+| Issue and incident access | Yes               | Yes               | Yes               | Assigned/reported |
+
+Access is enforced through backend authorization and workspace membership checks.
 
 ---
 
-## Verified Test & Production Acceptance Summary
+## My Contributions
 
-- **v1.2.0 Automated Verification (`883/883` tests passing across `82` suites):**
-  - Backend unit/API (`npm test`): `35` suites, `636` tests passed.
-  - Protected PostgreSQL integration (`npm run test:integration` against `opsflow_test`): `32` suites, `178` tests passed (with 17-table post-flight cleanup verified).
-  - Frontend (`npm test`): `15` suites, `69` tests passed.
-  - Vite production build (`710` modules), Prisma validation, and `3/3` Ethereal email delivery passed; local Google OAuth runtime & visual UI checks on `/login` and `/register` (`1440x900` & `390x844`) plus owner-assisted local browser acceptance passed.
-- **v1.1.0 Live Cloud Baseline (`https://opsflow-virid-phi.vercel.app`, `865/865` tests):**
-  - Verified `/api/health`, `/api/ready`, `/api/auth/registration-status`, restored `PUBLIC_REGISTRATION_ENABLED=false` (`403 REGISTRATION_DISABLED`), JSON `404` unknown API responses, `400 INVALID_REQUEST_PATH` override protection, and `200` SPA routes + static Vite bundles.
-  - Verified live Gmail SMTP delivery for synthetic organization registrations, resend replacement token invalidation, password recovery (`200` reset, `401` old-password rejection, `401` pre-reset session revocation, `200` new-password login), and employee invitations (`PROJECT_MANAGER`, `TEAM_LEAD`, `DEVELOPER`, `REVOKED`, and cross-workspace invite).
-  - Verified `HttpOnly`/`Secure`/`SameSite=Lax` cookies, CSRF/Origin `403` enforcement, logout session revocation (`401`), PostgreSQL `RateLimit` headers, Owner project/task/comment/self-approval-reject/issue/incident/notification/dashboard/analytics flows, cross-tenant `403`/`404` isolation, multi-workspace switching (`OWNER` <-> `PROJECT_MANAGER`), and live membership suspension (`403 FORBIDDEN`).
-  - Confirmed all synthetic owner and invited role accounts (`OWNER`, `PROJECT_MANAGER`, `TEAM_LEAD`, `DEVELOPER`) completed email verification; live multi-role post-verification API logins for scrubbed accounts were not re-executed because temporary scratch credentials were scrubbed for release hygiene (use `/forgot-password` on production or local `seed:demo -- --confirm --rotate-passwords` for interactive multi-role walkthroughs).
-  - See [docs/e2e-acceptance-checklist.md](file:///d:/Final_Project/Ops%20Flow/opsFlow/docs/e2e-acceptance-checklist.md) for the full production verification matrix, suspended-membership workspace note, and short manual browser/screenshot checklist.
+- Designed and developed the OpsFlow application.
+- Developed the React frontend and Express backend.
+- Worked on PostgreSQL database design using Prisma ORM.
+- Implemented authentication and role-based authorization.
+- Developed multi-tenant workspace management.
+- Implemented project, task, team, issue, and incident workflows.
+- Integrated Google authentication and email functionality.
+- Developed automated tests and deployment configuration.
 
 ---
 
-## Local PostgreSQL Setup
+## Project Structure
 
-Create isolated local PostgreSQL databases and roles, keeping integration test runs (`opsflow_test`) isolated from local development (`opsflow_dev`):
-
-```sql
--- Development database & role
-CREATE ROLE opsflow_app WITH LOGIN PASSWORD '<DEV_DB_PASSWORD>';
-CREATE DATABASE opsflow_dev OWNER opsflow_app;
-CREATE DATABASE opsflow_shadow OWNER opsflow_app;
-
--- Guarded integration test database & role
-CREATE ROLE opsflow_test_app WITH LOGIN PASSWORD '<TEST_DB_PASSWORD>';
-CREATE DATABASE opsflow_test OWNER opsflow_test_app;
+```text
+OpsFlow/
+│
+├── Backend/
+│   ├── src/
+│   │   ├── controllers/
+│   │   ├── middleware/
+│   │   ├── routes/
+│   │   ├── services/
+│   │   └── ...
+│   ├── prisma/
+│   ├── .env.example
+│   └── package.json
+│
+├── Frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── services/
+│   │   └── ...
+│   ├── .env.example
+│   └── package.json
+│
+├── api/
+├── docs/
+│   └── screenshots/
+├── vercel.json
+├── package.json
+└── README.md
 ```
 
 ---
 
-## Environment Configuration & Deployment Requirements
+## Getting Started
 
-### Local Development (`Backend/.env` and `Backend/.env.test`)
+### Prerequisites
 
-Both files are gitignored; copy from examples and fill in local credentials:
+Install the following before running the application:
 
-- `Backend/.env` (from [Backend/.env.example](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/.env.example)): `NODE_ENV=development`, `PORT=5000`, `FRONTEND_URL=http://localhost:3000`, `DATABASE_URL`, `SHADOW_DATABASE_URL`, and SMTP settings.
-- `Backend/.env.test` (from [Backend/.env.test.example](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/.env.test.example)): `NODE_ENV=test`, `PORT=5001`, `FRONTEND_URL=http://localhost:3000`, and `DATABASE_URL` targeting `localhost:5432/opsflow_test` as `opsflow_test_app`.
-- **Frontend:** Keep `VITE_API_BASE_URL` unset for same-origin `/api/*` requests ([Frontend/.env.example](file:///d:/Final_Project/Ops%20Flow/opsFlow/Frontend/.env.example)).
+- Node.js 24 or compatible version.
+- npm.
+- PostgreSQL.
+- Git.
 
-### Production Cloud Deployment (Vercel + Neon + Gmail SMTP)
-
-- Required Vercel Production variables: `NODE_ENV=production`, `FRONTEND_URL=https://opsflow-virid-phi.vercel.app`, pooled runtime `DATABASE_URL` (`opsflow_app` with `?sslmode=verify-full`), `RATE_LIMIT_STORE=postgres`, 64-char `RATE_LIMIT_HASH_SECRET`, `TRUST_PROXY=vercel`, `PUBLIC_REGISTRATION_ENABLED=false`, `DB_POOL_MAX=3`, `DB_CONNECT_TIMEOUT_MS=10000`, `DB_STATEMENT_TIMEOUT_MS=10000`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, optional `EMAIL_REPLY_TO`, and optional paired `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://opsflow-virid-phi.vercel.app/api/auth/google/callback`.
-- Never place `DIRECT_DATABASE_URL`, `SHADOW_DATABASE_URL`, owner credentials, `GOOGLE_CLIENT_SECRET`, or secrets into Vercel client (`VITE_*`) variables or Git.
-
----
-
-## Database Migration Instructions
-
-From `Backend/`:
+### 1. Clone the Repository
 
 ```bash
-# Validate & check development migrations
-npx prisma validate --config prisma.config.ts
-npx prisma migrate deploy --config prisma.config.ts
-npx prisma migrate status --config prisma.config.ts
+git clone https://github.com/Dharani0433/OpsFlow.git
 
-# Guarded test database migration (verifies opsflow_test before deploying)
-npm run migrate:test
+cd OpsFlow
 ```
 
----
-
-## SMTP Development Configuration
-
-- **Option A — Ethereal Sandbox (no Docker required):** Generate ephemeral test credentials using Nodemailer (`nodemailer.createTestAccount()`) and set `SMTP_HOST=smtp.ethereal.email`, `SMTP_PORT=587`, `SMTP_SECURE=false`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` inside local ignored `Backend/.env`.
-- **Option B — Mailpit Local Capture:** Run Mailpit on SMTP port `1025` and UI port `8025` (`axllent/mailpit`), set `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_SECURE=false`, and inspect captured emails at `http://localhost:8025`.
-- **Automated Tests (`NODE_ENV=test`):** Isolated automatically onto Nodemailer `jsonTransport` with zero network I/O.
-
----
-
-## Backend & Frontend Startup
+### 2. Install Backend Dependencies
 
 ```bash
-# Terminal 1 — Backend API (http://localhost:5000)
 cd Backend
 npm install
-npm start   # or npm run dev
+```
 
-# Terminal 2 — Frontend Dev Server (http://localhost:3000)
+### 3. Configure Backend Environment
+
+Create a local `.env` file using the provided example:
+
+```bash
+cp .env.example .env
+```
+
+Configure the required values:
+
+```env
+NODE_ENV=development
+PORT=5000
+FRONTEND_URL=http://localhost:3000
+
+DATABASE_URL=your_postgresql_connection_string
+SHADOW_DATABASE_URL=your_shadow_database_connection_string
+
+SMTP_HOST=your_smtp_host
+SMTP_PORT=your_smtp_port
+SMTP_USER=your_email
+SMTP_PASS=your_email_password
+EMAIL_FROM=your_sender_email
+```
+
+Configure Google OAuth credentials if you want to test Google authentication locally.
+
+Never commit real credentials or environment files.
+
+### 4. Run Database Migrations
+
+From the `Backend` directory:
+
+```bash
+npx prisma validate --config prisma.config.ts
+
+npx prisma migrate deploy --config prisma.config.ts
+
+npx prisma migrate status --config prisma.config.ts
+```
+
+### 5. Start the Backend
+
+```bash
+npm start
+```
+
+The backend runs at:
+
+`http://localhost:5000`
+
+### 6. Install Frontend Dependencies
+
+Open another terminal:
+
+```bash
 cd Frontend
 npm install
+```
+
+### 7. Start the Frontend
+
+```bash
 npm run dev
 ```
 
-Verify API health/readiness at `http://localhost:5000/api/health` and `http://localhost:5000/api/ready`.
+The frontend runs at:
+
+`http://localhost:3000`
 
 ---
 
-## Automated Testing Commands
+## Demo Data
 
-```bash
-# Backend unit & API suites (isolated mocks/service doubles)
-cd Backend
-npm test
+A local demonstration dataset can be created using the demo seed script.
 
-# Backend guarded PostgreSQL integration suite (runs against opsflow_test with cleanup check)
-cd Backend
-npm run test:integration
-
-# Frontend validation & API client tests + root production build
-cd Frontend
-npm test
-cd ..
-npm run build
-```
-
-> **Note on legacy [Backend/src/smoke-test.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/src/smoke-test.js):** Steps 1–7 verify HTTP/DB startup, `/api/health`, `/api/ready`, and graceful shutdown, while Step 8 expects `0` rows in `opsflow_dev`. Once dev or demo records exist, Step 8 fails as expected (`Data pollution detected`). Do **not** delete dev/demo records or weaken database guards to pass Step 8.
-
----
-
-## Demonstration Seed Instructions (Local Development Only)
-
-Run [Backend/src/seed-demo.js](file:///d:/Final_Project/Ops%20Flow/opsFlow/Backend/src/seed-demo.js) against local `opsflow_dev` to seed two sample organizations (`Northstar Logistics`, `Veridian Cloud Ops`), 6 verified accounts covering all 4 roles, 8 memberships, 3 projects, 6 tasks, 3 comments, 3 issues, 2 incidents, 4 notifications, and 5 activity logs:
+From the `Backend` directory, configure a local demo password and run:
 
 ```powershell
-# Windows PowerShell
-cd Backend
-$env:OPSFLOW_DEMO_PASSWORD = "<choose-local-demo-password>"
+$env:OPSFLOW_DEMO_PASSWORD = "your-local-demo-password"
+
 npm run seed:demo -- --confirm
-# Pass --rotate-passwords only when explicitly rotating existing fixed demo account passwords:
-# npm run seed:demo -- --confirm --rotate-passwords
+
 Remove-Item Env:OPSFLOW_DEMO_PASSWORD
 ```
 
-Demo accounts (local dev only; never hardcode passwords in repo files):
-- `olivia.owner@demo.opsflow.local` — `OWNER` (Northstar & Veridian)
-- `marcus.pm@demo.opsflow.local` — `PROJECT_MANAGER` (Northstar & Veridian)
-- `elena.lead@demo.opsflow.local` — `TEAM_LEAD` (Northstar)
-- `devon.dev@demo.opsflow.local` — `DEVELOPER` (Northstar)
-- `priya.dev@demo.opsflow.local` — `DEVELOPER` (Northstar)
-- `sam.veridian@demo.opsflow.local` — `DEVELOPER` (Veridian only)
+This creates sample organizations, users, memberships, projects, tasks, issues, incidents, notifications, and activity records in the local development database.
+
+**Important:** Demo data is intended for local development. Do not publish passwords or use local demo credentials on the public deployment.
 
 ---
 
-## Known Limitations & Deployment Risk Register
+## Testing
 
-- **Gmail SMTP inbox deliverability & email UX posture:** Consumer `@gmail.com` SMTP (`smtp.gmail.com:465`) delivers verification, recovery, and invitation emails (`SPF`, `DKIM`, and `DMARC` pass for `opsflow0433@gmail.com`), though Spam vs. Inbox placement for free `@gmail.com` senders is not guaranteed across all recipients without a verified custom domain. v1.2.0 upgrades all authentication and invitation templates with distinct subjects + reference codes (`X-Entity-Ref-ID`), recipient/workspace context, `IST`/`UTC` timestamps, and replacement-token warnings (these help distinguish messages but do not guarantee separate Gmail conversation threads or Inbox placement). Use a verified custom domain with an HTTPS transactional email API (e.g., Resend/Postmark/Brevo) before high-volume onboarding.
-- **Unresolved `prisma` / `effect` advisory:** `@prisma/client` / `prisma` pulls `effect@3.20.0` (`GHSA-7589-6fvf-x4pw`), tracked in the risk register. Do **not** run `npm audit fix --force` (downgrades Prisma and breaks `prisma.config.ts`).
-- **Sibling Neon database `PUBLIC CONNECT` visibility:** Within `opsflow_prod`, `PUBLIC` privileges (`CONNECT`, `TEMPORARY`, schema `USAGE`) were revoked; however, `opsflow_app` retains cluster-default `PUBLIC CONNECT` visibility on sibling Neon databases (`neondb`, `postgres`, `template1`), which remain untouched.
-- **Channel binding in `pg`:** Runtime TLS 1.3 certificate and hostname verification (`sslmode=verify-full`) is enforced; strict SCRAM channel-binding negotiation via `pg` depends on driver support rather than URI parameter parsing alone.
-- **Free-tier resource & cold-start bounds:** Vercel Hobby `60s` function timeout, Neon free-tier compute auto-suspend cold-wake latency, and Gmail daily sending caps apply.
-- **Frontend bundle size:** `vite build` currently emits a single `1,053.87 kB` JS bundle (`280.10 kB` gzip) because `recharts` and route views are imported eagerly; route-level `React.lazy` splitting is deferred.
-- **Manual browser verification & post-scrub credential posture:** Automated Chrome DevTools remote debugging was unavailable during cloud acceptance (`Option B` API verification completed), and temporary production scratch credentials were scrubbed prior to closure (`TEAM_LEAD` / `DEVELOPER` behaviors passed in `176/176` PostgreSQL integration and pre-deploy verification; live Vercel UI/API access for scrubbed synthetic accounts uses self-service `/forgot-password`, while local UI walkthroughs use `seed:demo -- --confirm --rotate-passwords`). See [docs/e2e-acceptance-checklist.md](file:///d:/Final_Project/Ops%20Flow/opsFlow/docs/e2e-acceptance-checklist.md).
+OpsFlow includes backend, frontend, and PostgreSQL integration tests.
+
+### Backend Tests
+
+```bash
+cd Backend
+npm test
+```
+
+### Backend Integration Tests
+
+```bash
+npm run test:integration
+```
+
+### Frontend Tests
+
+```bash
+cd Frontend
+npm test
+```
+
+### Production Build
+
+From the repository root:
+
+```bash
+npm run build
+```
+
+### Latest Automated Verification
+
+The documented v1.2.0 automated verification recorded:
+
+| Test Category                |   Test Results |
+| ---------------------------- | -------------: |
+| Backend unit and API tests   |     636 passed |
+| PostgreSQL integration tests |     178 passed |
+| Frontend tests               |      69 passed |
+| **Total**                    | **883 passed** |
+
+These results represent automated verification, including local integration testing. They should not be interpreted as 883 tests executed against the live Vercel deployment.
+
+---
+
+## Deployment
+
+OpsFlow is deployed using:
+
+- **Frontend and Backend:** Vercel
+- **Database:** Neon PostgreSQL
+- **Email:** SMTP through Nodemailer
+
+### Deployment Steps
+
+1. Push the application code to GitHub.
+2. Import the repository into Vercel.
+3. Configure the required server-side environment variables.
+4. Configure the Neon PostgreSQL connection.
+5. Configure authentication and email settings.
+6. Deploy the application.
+7. Verify application health and authentication flows.
+
+Live application:
+
+[https://opsflow-virid-phi.vercel.app/](https://opsflow-virid-phi.vercel.app/)
+
+Public registration is currently disabled on the deployed application. Workspace onboarding is controlled through invitations.
+
+---
+
+## Known Limitations and Future Improvements
+
+- Public registration is currently disabled on the deployed application.
+- Consumer Gmail SMTP may not consistently deliver messages to inboxes.
+- Free-tier hosting can introduce cold-start delays and resource limits.
+- Frontend bundle size can be improved through code splitting and lazy loading.
+- The currently shown dashboard has no populated project or task records, so analytics are empty.
+- Additional production browser verification and performance optimization remain useful improvements.
+
+### Future Improvements
+
+- Add realistic demonstration data for guided product walkthroughs.
+- Improve analytics visualizations with populated datasets.
+- Optimize frontend bundle size.
+- Improve email deliverability with a verified domain and transactional email provider.
+- Expand production monitoring and performance testing.
+
+---
+
+## Author
+
+**Dharanidharan M**
+
+B.Tech — Computer and Communication Engineering
+
+Amrita Vishwa Vidyapeetham
+
+- GitHub: [https://github.com/Dharani0433](https://github.com/Dharani0433)
+- LinkedIn:www.linkedin.com/in/dharanidharan-m-250751459
+
+---
+
+**OpsFlow — Bringing teams, projects, and operations together.**
