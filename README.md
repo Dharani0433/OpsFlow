@@ -4,8 +4,15 @@
 
 Built with React, Node.js, Express, PostgreSQL, and Prisma.
 
-\<p align="center">   \<a href="[https://opsflow-virid-phi.vercel.app/](https://opsflow-virid-phi.vercel.app/)">     \<strong>Live Application\</strong>   \</a>   \&nbsp; | \&nbsp;   \<a href="[https://github.com/Dharani0433/OpsFlow](https://github.com/Dharani0433/OpsFlow)">     \<strong>GitHub Repository\</strong>   \</a> \</p>
-
+<p align="center">
+  <a href="https://opsflow-virid-phi.vercel.app/">
+    <strong>Live Application</strong>
+  </a>
+  &nbsp; | &nbsp;
+  <a href="https://github.com/Dharani0433/OpsFlow">
+    <strong>GitHub Repository</strong>
+  </a>
+</p>
 ---
 
 ## Overview
@@ -34,7 +41,11 @@ Each organization operates within its own workspace, with access controlled by a
 ![OpsFlow Registration](docs/screenshots/register-1280x720.png)
 
 ### Dashboard
-![OpsFlow Dashboard](docs/screenshots/dashboard-empty.webp)
+![OpsFlow Dashboard](docs/screenshots/dashboard-empty.webp.png)
+
+**Note:** The dashboard currently shows an empty workspace.
+No project or task records have been created, so the metrics
+and analytics are not populated.
 
 
 
